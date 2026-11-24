@@ -1,351 +1,243 @@
 #include <raylib.h>
 #include <raymath.h>
 #include <vector>
+#include "entt.hpp"
 
-const int WINDOW_WIDTH = 800;
-const int WINDOW_HEIGHT = 600;
+const int WINDOW_WIDTH = 1280;
+const int WINDOW_HEIGHT = 720;
 const float FPS = 60;
-const float VELOCITY_THRESHOLD = 5.0f;
-const float MAX_FORCE = 1000.0f;
-const float BORDER_THICKNESS = 20.0f;
-const float POCKET_RADIUS = 50.0f;
-const float TIMESTEP = 1.0f / FPS;
-const float FRICTION = 0.4f;
-const float elasticity = 0.9f;
-const float POCKET_INSET = 35.0f;
-const float MAX_DRAG_LENGTH = 150.0f;
+const float max_speed = 400.0f;
+const float PLAYER_SPEED = 300.0f;
+const float PLAYER_RADIUS = 20.0f;
 
-const int num_walls = 4;
-const int num_pockets = 4;
-const int num_balls = 5;
+//g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
 
-struct Ball {
+struct TransformComponent {
     Vector2 position;
-    float radius;
-    Color color;
-    float mass;
-    float inverse_mass;
+};
+
+struct VelocityComponent {
     Vector2 velocity;
-    Vector2 acceleration;
-    Vector2 forces;
-    bool active;
 };
 
-struct Wall {
-    Rectangle rect;
+struct CircleComponent {
+    float radius;
 };
 
-struct pocket {
-    Vector2 position;
+struct ColorComponent {
+    Color color;
 };
 
-//helper code for the collision equation (ball-ball collision)
-void BalltoBallCollision(Ball& a, Ball& b) {
-    if (!a.active || !b.active) return;
+//for CHASER enemy thats gonna chase the player instead of mouse
+struct MouseAttractorComponent {
+    float force;
+};
 
-    float distance = Vector2Distance(a.position, b.position);
-    float radiisum = a.radius + b.radius;
+struct SelfDestructComponent {
+    float time_left;
+};
 
-    if (radiisum > distance && distance > 0.0f) {
-        Vector2 normal = Vector2Normalize(Vector2Subtract(a.position, b.position));
-        Vector2 relative_velocity = Vector2Subtract(a.velocity, b.velocity);
-        float velocity_along_normal = Vector2DotProduct(relative_velocity, normal);
+//for SPLITTER enemy and exploding sticky bullets
+struct SplitOnDestroyComponent {
+    int count;
+};
 
-        if (velocity_along_normal < 0) {
-            float j_impulse = -(1.0f + elasticity) * velocity_along_normal;
-            j_impulse = j_impulse / (a.inverse_mass + b.inverse_mass);
+struct DestroyComponent {};
 
-            Vector2 impulse = Vector2Scale(normal,j_impulse);
+struct PlayerComponent {
+    float speed;
+};
 
-            a.velocity = Vector2Add(a.velocity, Vector2Scale(impulse,a.inverse_mass));
-            b.velocity = Vector2Subtract(b.velocity, Vector2Scale(impulse,b.inverse_mass));
+//RandomFloat helper
+float RandomFloat(float min, float max) {
+    return min + (max - min) * (GetRandomValue(0, 10000) / 10000.0f);
+}
+
+//can be used for Spawning enemy maybe
+/*
+entt::entity SpawnAsteroid(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<CircleComponent>(e, RandomFloat(20.0f,50.0f));
+
+    float direction = RandomFloat(0.0f, 2.0f * PI);
+    float speed = RandomFloat(50.0f, 250.0f);
+
+    registry.emplace<VelocityComponent>(e, Vector2{ cosf(direction) * speed, sinf(direction) * speed });
+
+    ColorComponent& color = registry.emplace<ColorComponent>(e, GRAY);
+    RandomCircleProperties(registry, e, color);
+
+    return e;
+}
+*/
+
+entt::entity SpawnPlayer(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
+    registry.emplace<CircleComponent>(e, PLAYER_RADIUS);
+    registry.emplace<ColorComponent>(e, BLUE);
+    registry.emplace<PlayerComponent>(e, PLAYER_SPEED);
+
+    return e;
+}
+
+void PlayerMovement(entt::registry& registry) {
+    auto view = registry.view<PlayerComponent, VelocityComponent>();
+    for (auto e : view) {
+        PlayerComponent& p = registry.get<PlayerComponent>(e);
+        VelocityComponent& v = registry.get<VelocityComponent>(e);
+
+        Vector2 dir = { 0.0f, 0.0f };
+        if (IsKeyDown(KEY_W)) dir.y -= 1.0f;
+        if (IsKeyDown(KEY_S)) dir.y += 1.0f;
+        if (IsKeyDown(KEY_A)) dir.x -= 1.0f;
+        if (IsKeyDown(KEY_D)) dir.x += 1.0f;
+
+        if (Vector2Length(dir) > 0.0f) {
+            dir = Vector2Normalize(dir);
         }
 
-        float intersect = radiisum - distance;
-        Vector2 correction = Vector2Scale(normal, intersect/(a.inverse_mass + b.inverse_mass));
-        a.position = Vector2Add(a.position, Vector2Scale(correction,a.inverse_mass));
-        b.position = Vector2Subtract(b.position, Vector2Scale(correction,b.inverse_mass));
+        v.velocity = Vector2Scale(dir, p.speed);
     }
 }
 
-//helper function for Ball to Wall collision (AABB)
-void BalltoWallCollision(Ball& ball, const Wall& wall) {
-    if (!ball.active) return;
-
-    float pointX = Clamp(ball.position.x, wall.rect.x, wall.rect.x + wall.rect.width);
-    float pointY = Clamp(ball.position.y, wall.rect.y, wall.rect.y + wall.rect.height);
-
-    float distX = ball.position.x - pointX;
-    float distY = ball.position.y - pointY;
-    float distance = sqrtf(distX * distX + distY * distY);
-
-    if (distance < ball.radius) {
-        Vector2 normal;
-        if (distance > 0.0f) {
-            normal = { distX / distance, distY / distance };
-        } else {
-            normal = { 0.0f, -1.0f };
-        }
-
-        float overlap = ball.radius - distance;
-        ball.position = Vector2Add(ball.position, Vector2Scale(normal, overlap));
-
-        float velocity_along_normal = Vector2DotProduct(ball.velocity, normal);
-        if (velocity_along_normal < 0) {
-            ball.velocity = Vector2Subtract(ball.velocity,
-                Vector2Scale(normal, (1.0f + elasticity) * velocity_along_normal));
-        }
+void CircleMovement(entt::registry& registry, float delta_time) {
+    auto view = registry.view<TransformComponent, VelocityComponent>();
+    for (auto e : view) {
+        auto& t = registry.get<TransformComponent>(e);
+        auto& v = registry.get<VelocityComponent>(e);
+        t.position = Vector2Add(t.position, Vector2Scale(v.velocity, delta_time));
     }
 }
 
-//helper function for Ball to pocket collision
-void BalltoPocketCollision(Ball& ball, const pocket& p, Vector2 cue_start_position, bool is_cue_ball) {
-    if (!ball.active) return;
+void Bounce(entt::registry& registry) {
+    auto view = registry.view<TransformComponent, VelocityComponent, CircleComponent>();
+    for (auto e : view) {
+        auto& t = registry.get<TransformComponent>(e);
+        auto& v = registry.get<VelocityComponent>(e);
+        float r = registry.get<CircleComponent>(e).radius;
 
-    float distance = Vector2Distance(ball.position, p.position);
-
-    if (distance < POCKET_RADIUS) {
-        if (is_cue_ball) {
-            ball.position = cue_start_position;
-            ball.velocity = Vector2Zero();
-        } else {
-            ball.active = false;
-            ball.velocity = Vector2Zero();
+        if (t.position.x - r < 0 && v.velocity.x < 0) {
+            v.velocity.x *= -1;
         }
+        if (t.position.x + r > WINDOW_WIDTH && v.velocity.x > 0) {
+            v.velocity.x *= -1;
+        }
+        if (t.position.y - r < 0 && v.velocity.y < 0) {
+            v.velocity.y *= -1;
+        }
+        if (t.position.y + r > WINDOW_HEIGHT && v.velocity.y > 0) {
+            v.velocity.y *= -1;
+        }
+
+        t.position.x = Clamp(t.position.x, r, WINDOW_WIDTH - r);
+        t.position.y = Clamp(t.position.y, r, WINDOW_HEIGHT - r);
     }
 }
 
-//helper for reset
-void ResetTable(Ball balls[]){
-    balls[0].position = { WINDOW_WIDTH / 4.0f, WINDOW_HEIGHT / 2.0f };
-    balls[1].position = { WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f - 80 };
-    balls[2].position = { WINDOW_WIDTH / 2.0f - 80, WINDOW_HEIGHT / 2.0f };
-    balls[3].position = { WINDOW_WIDTH / 2.0f + 80, WINDOW_HEIGHT / 2.0f };
-    balls[4].position = { WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f + 80 };
-
-    for (int i = 0; i < 5; i++) {
-        balls[i].velocity = Vector2Zero();
-        balls[i].acceleration = Vector2Zero();
-        balls[i].forces = Vector2Zero();
-        balls[i].active = true;
+void DrawCircles(entt::registry& registry) {
+    auto view = registry.view<TransformComponent, CircleComponent, ColorComponent>();
+    for (auto e : view) {
+        DrawCircleV(registry.get<TransformComponent>(e).position, registry.get<CircleComponent>(e).radius, registry.get<ColorComponent>(e).color);
     }
 }
 
-//helper to know if all the balls are stoppped
 
-bool AllBallStopped(const Ball balls[], int count) {
-    for (int i = 0; i < count; i++) {
-        if (balls[i].active && (balls[i].velocity.x != 0.0f || balls[i].velocity.y != 0.0f)) {
-            return false;
+//can be used for wave spawning timer 
+/*
+void Spawn(entt::registry& registry, float delta_time, float& spawn_timer) {
+    spawn_timer += delta_time;
+    while (spawn_timer >= spawn_interval) {
+        SpawnAsteroid(registry, RandomCenterPosition());
+        spawn_timer -= spawn_interval;
+    }
+}
+*/
+
+//can be used for CHASER enemy movement
+/*
+void MouseAttract(entt::registry& registry, float delta_time) {
+    Vector2 mouse = GetMousePosition();
+    auto view = registry.view<TransformComponent, VelocityComponent, MouseAttractorComponent>();
+    for (auto e : view) {
+        TransformComponent& t = registry.get<TransformComponent>(e);
+        VelocityComponent& v = registry.get<VelocityComponent>(e);
+        MouseAttractorComponent& a = registry.get<MouseAttractorComponent>(e);
+
+        Vector2 to_mouse = Vector2Subtract(mouse, t.position);
+        if (Vector2Length(to_mouse) < 1.0f) continue;
+
+        v.velocity = Vector2Add(v.velocity, Vector2Scale(Vector2Normalize(to_mouse), a.force * delta_time));
+
+        if (Vector2Length(v.velocity) > max_speed) {
+            v.velocity = Vector2Scale(Vector2Normalize(v.velocity), max_speed);
         }
     }
-    return true;
+}
+*/
+
+void Destroy(entt::registry& registry) {
+    std::vector<entt::entity> to_destroy;
+    auto view = registry.view<DestroyComponent>();
+    for (auto e : view) {
+        to_destroy.push_back(e);
+    }
+
+    for (entt::entity e : to_destroy) {
+        //death??
+        /*
+        if (registry.all_of<SplitOnDestroyComponent, TransformComponent>(e)) {
+            int count = registry.get<SplitOnDestroyComponent>(e).count;
+            Vector2 pos = registry.get<TransformComponent>(e).position;
+            for (int i = 0; i < count; i++) {
+                SpawnAsteroid(registry, pos);
+            }
+        }
+        */
+        registry.destroy(e);
+    }
 }
 
-
-//for game win
-bool GameWon(const Ball balls[], int count) {
-    for (int i = 1; i < count; i++){
-        if (balls[i].active) {
-            return false;
+void SelfDestruct(entt::registry& registry, float delta_time) {
+    auto view = registry.view<SelfDestructComponent>();
+    for (auto e : view) {
+        SelfDestructComponent& sd = registry.get<SelfDestructComponent>(e);
+        sd.time_left -= delta_time;
+        if (sd.time_left <= 0.0f) {
+            registry.emplace_or_replace<DestroyComponent>(e);
         }
     }
-    return true;
 }
 
 int main() {
-    InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Homework 3 - Pool");
+    InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Roguelike");
     SetTargetFPS(FPS);
-    float accumulator = 0.0f;
 
-    Wall walls[num_walls];
-    Ball balls[num_balls];
-    pocket pockets[num_pockets];
+    entt::registry registry;
+    float spawn_timer = 0.0f;
 
-    walls[0].rect = { 0, 0, (float)WINDOW_WIDTH, BORDER_THICKNESS };
-    walls[1].rect = { 0, WINDOW_HEIGHT - BORDER_THICKNESS, (float)WINDOW_WIDTH, BORDER_THICKNESS };
-    walls[2].rect = { 0, 0, BORDER_THICKNESS, (float)WINDOW_HEIGHT };
-    walls[3].rect = { WINDOW_WIDTH - BORDER_THICKNESS, 0, BORDER_THICKNESS, (float)WINDOW_HEIGHT };
-
-    balls[0].position = { WINDOW_WIDTH / 4.0f, WINDOW_HEIGHT / 2.0f };
-    balls[0].radius = 30.0f;
-    balls[0].color = WHITE;
-    balls[0].mass = 1.0f;
-    balls[0].inverse_mass = 1.0f / balls[0].mass;
-    balls[0].velocity = Vector2Zero();
-    balls[0].acceleration = Vector2Zero();
-    balls[0].forces = Vector2Zero();
-    balls[0].active = true;
-
-    Vector2 cue_start_position = balls[0].position;
-
-    balls[1].position = { WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f - 80 };
-    balls[1].radius = 30.0f;
-    balls[1].color = BLUE;
-    balls[1].mass = 1.0f;
-    balls[1].inverse_mass = 1.0f / balls[1].mass;
-    balls[1].velocity = Vector2Zero();
-    balls[1].acceleration = Vector2Zero();
-    balls[1].forces = Vector2Zero();
-    balls[1].active = true;
-
-    balls[2].position = { WINDOW_WIDTH / 2.0f - 80, WINDOW_HEIGHT / 2.0f };
-    balls[2].radius = 30.0f;
-    balls[2].color = BLUE;
-    balls[2].mass = 1.0f;
-    balls[2].inverse_mass = 1.0f / balls[2].mass;
-    balls[2].velocity = Vector2Zero();
-    balls[2].acceleration = Vector2Zero();
-    balls[2].forces = Vector2Zero();
-    balls[2].active = true;
-
-    balls[3].position = { WINDOW_WIDTH / 2.0f + 80, WINDOW_HEIGHT / 2.0f };
-    balls[3].radius = 30.0f;
-    balls[3].color = BLUE;
-    balls[3].mass = 1.0f;
-    balls[3].inverse_mass = 1.0f / balls[3].mass;
-    balls[3].velocity = Vector2Zero();
-    balls[3].acceleration = Vector2Zero();
-    balls[3].forces = Vector2Zero();
-    balls[3].active = true;
-
-    balls[4].position = { WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f + 80 };
-    balls[4].radius = 30.0f;
-    balls[4].color = BLUE;
-    balls[4].mass = 1.0f;
-    balls[4].inverse_mass = 1.0f / balls[4].mass;
-    balls[4].velocity = Vector2Zero();
-    balls[4].acceleration = Vector2Zero();
-    balls[4].forces = Vector2Zero();
-    balls[4].active = true;
-
-    pockets[0].position = { POCKET_INSET, POCKET_INSET };
-    pockets[1].position = { WINDOW_WIDTH - POCKET_INSET, POCKET_INSET };
-    pockets[2].position = { POCKET_INSET, WINDOW_HEIGHT - POCKET_INSET };
-    pockets[3].position = { WINDOW_WIDTH - POCKET_INSET, WINDOW_HEIGHT - POCKET_INSET };
-
-    bool dragging = false;
-    Vector2 drag_start = Vector2Zero();
+    SpawnPlayer(registry, Vector2{ WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f });
 
     while (!WindowShouldClose()) {
         float delta_time = GetFrameTime();
-        accumulator += delta_time;
 
-        if (IsKeyPressed(KEY_R)){
-            ResetTable(balls);
-            dragging = false;
-        }
-
-        if (AllBallStopped(balls, num_balls)) {
-            if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
-                dragging = true;
-                drag_start = GetMousePosition();
-            }
-
-            if (dragging && IsMouseButtonReleased(MOUSE_LEFT_BUTTON)) {
-                Vector2 current = GetMousePosition();
-                Vector2 drag_vector = Vector2Subtract(drag_start, current);
-                float magnitude = Vector2Length(drag_vector);
-
-                // caps the force
-                if (magnitude > MAX_FORCE) {
-                    magnitude = MAX_FORCE;
-                }
-
-                Vector2 direction = Vector2Normalize(drag_vector);
-                Vector2 force = Vector2Scale(direction, magnitude * balls[0].inverse_mass);
-
-                balls[0].velocity = Vector2Add(balls[0].velocity, force);
-
-                dragging = false;
-            }
-        } else {
-            dragging = false;
-        }
-
-        while (accumulator >= TIMESTEP) {
-            for (int i = 0; i < num_balls; i++) {
-                if (!balls[i].active) continue;
-
-                // friction so ball slows down
-                balls[i].velocity = Vector2Subtract(balls[i].velocity,
-                    Vector2Scale(balls[i].velocity, FRICTION * TIMESTEP));
-
-                // stop after moving slow for awhile
-                if (Vector2Length(balls[i].velocity) < VELOCITY_THRESHOLD) {
-                    balls[i].velocity = Vector2Zero();
-                }
-
-                balls[i].position = Vector2Add(balls[i].position,
-                    Vector2Scale(balls[i].velocity, TIMESTEP));
-            }
-
-            for (int i = 0; i < num_balls; i++) {
-                for (int j = i + 1; j < num_balls; j++) {
-                    BalltoBallCollision(balls[i], balls[j]);
-                }
-            }
-
-            for (int i = 0; i < num_balls; i++) {
-                for (int w = 0; w < num_walls; w++) {
-                    BalltoWallCollision(balls[i], walls[w]);
-                }
-            }
-
-            for (int i = 0; i < num_balls; i++) {
-                for (int p = 0; p < num_pockets; p++) {
-                    bool is_cue_ball = (i == 0);
-                    BalltoPocketCollision(balls[i], pockets[p], cue_start_position, is_cue_ball);
-                }
-            }
-
-            accumulator -= TIMESTEP;
-        }
+        PlayerMovement(registry);
+        CircleMovement(registry, delta_time);
+        Bounce(registry);
+        SelfDestruct(registry, delta_time);
+        Destroy(registry);
 
         BeginDrawing();
-        ClearBackground(GREEN);
-
-        // walls
-        DrawRectangle(0, 0, WINDOW_WIDTH, BORDER_THICKNESS, RED);
-        DrawRectangle(0, WINDOW_HEIGHT - BORDER_THICKNESS, WINDOW_WIDTH, BORDER_THICKNESS, RED);
-        DrawRectangle(0, 0, BORDER_THICKNESS, WINDOW_HEIGHT, RED);
-        DrawRectangle(WINDOW_WIDTH - BORDER_THICKNESS, 0, BORDER_THICKNESS, WINDOW_HEIGHT, RED);
-
-        // pockets
-        DrawCircleV({ POCKET_INSET, POCKET_INSET }, POCKET_RADIUS, BLACK);
-        DrawCircleV({ WINDOW_WIDTH - POCKET_INSET, POCKET_INSET }, POCKET_RADIUS, BLACK);
-        DrawCircleV({ POCKET_INSET, WINDOW_HEIGHT - POCKET_INSET }, POCKET_RADIUS, BLACK);
-        DrawCircleV({ WINDOW_WIDTH - POCKET_INSET, WINDOW_HEIGHT - POCKET_INSET }, POCKET_RADIUS, BLACK);
-
-        for (int i = 0; i < num_balls; i++) {
-            if (balls[i].active) {
-                DrawCircleV(balls[i].position, balls[i].radius, balls[i].color);
-            }
-        }
-
-        if (dragging) {
-            Vector2 current = GetMousePosition();
-            Vector2 drag_vector = Vector2Subtract(current, balls[0].position);
-            float drag_length = Vector2Length(drag_vector);
-
-            if (drag_length > MAX_DRAG_LENGTH) {
-                drag_vector = Vector2Scale(Vector2Normalize(drag_vector), MAX_DRAG_LENGTH);
-            }
-
-            Vector2 line_end = Vector2Add(balls[0].position, drag_vector);
-            DrawLineEx(balls[0].position, line_end, 4.0f, YELLOW);
-        }
-
-        if (GameWon(balls, num_balls)) {
-            const char* win = "YOU WIN";
-            int fontSize = 60;
-            int textWidth = MeasureText(win, fontSize);
-
-            DrawText(win, (WINDOW_WIDTH - textWidth) / 2, WINDOW_HEIGHT / 2 - 30, fontSize, BLACK);
-        }
-
+        ClearBackground(WHITE);
+        DrawCircles(registry);
+        DrawText("WASD to move", 10, 10, 20, BLACK); 
         EndDrawing();
     }
+
     CloseWindow();
     return 0;
 }
