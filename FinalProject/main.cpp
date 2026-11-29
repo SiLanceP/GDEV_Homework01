@@ -2,23 +2,31 @@
 #include <raymath.h>
 #include <vector>
 #include <utility>
+#include <string>
+#include <fstream>
+#include <sstream>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include "entt.hpp"
-#include "player_hud.hpp"
-#include "sprite_assets.hpp"
+#include "player_hud.hpp" //separate hud file just for HUD
+#include "sprite_assets.hpp" //separte file just for sprite assets (handled the tedious animation and cutting of the sprite sheets)
+#include "arena_map.hpp"
 
 const int WINDOW_WIDTH = 1280;
 const int WINDOW_HEIGHT = 720;
 const float FPS = 60;
 const float PLAYER_SPEED = 300.0f;
 const float PLAYER_RADIUS = 20.0f;
-const float CHASER_SPEED = 120.0f;
+const float CHASER_SPEED = 70.0f;
 const float CHASER_RADIUS = 18.0f;
 const int CHASER_HP = 3;
-const float INVINCIBLE_TIME = 1.0f;
+const float INVINCIBLE_TIME = 1.0f; //player gets i-frames after getting hit
 const float SHOOT_COOLDOWN = 0.25f; 
-const float BULLET_SPEED = 500.0f;
+const float BULLET_SPEED = 1500.0f;
 const float BULLET_RADIUS = 6.0f;
 const float BULLET_LIFETIME = 1.5f;
+const float ARROW_SCALE = 2.5f;
 const float SPREAD_ANGLE = 0.2f;
 const float SPLITTER_SPEED = 90.0f;
 const float SPLITTER_RADIUS = 30.0f;
@@ -47,8 +55,9 @@ const float SPEED_BOOST_MULTIPLIER = 1.6f;
 const float SPEED_BOOST_TIME = 5.0f;
 const float POWERUP_RADIUS = 20.0f;
 const float POWERUP_LIFETIME = 20.0f;
-const float MELEE_RANGE = 40.0f; //range of melee attacks
-const float MELEE_RADIUS = 35.0f; //hit circle
+const float MELEE_RANGE = 55.0f; //range of melee attacks
+const float MELEE_RADIUS = 45.0f; //hit circle
+const float SPAWN_CAMERA_MARGIN = 32.0f; //extra buffer so enemies spawn fully off-screen
 
 //g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
 
@@ -69,13 +78,60 @@ struct ClassStats {
     Color color;
 };
 
-const ClassStats CLASS_STATS[3] = {
-    //  name      desc1                 desc2                              passive             hp  armor  damage  projectiles  color
-    { "Knight", "Melee Attacks",        "High Armor and HP",               "HP +10%",          8,  8,     1,      1,           DARKBLUE },
-    { "Archer",   "Ranged Attacks",     "Fast and Attacks from range",     "Character SPD +5%", 5,  3,     1,      1,           SKYBLUE },
+const ClassStats CLASS_STATS[2] = {
+    //  name      desc1             desc2                          passive            hp armor dmg proj  hp_bonus speed_bonus cooldown  color
+    { "Knight", "Melee Attacks",  "High Armor and HP",           "HP +10%",           8,  8,   1,  1,    0.10f,   0.00f,      0.45f,    DARKBLUE },
+    { "Archer", "Ranged Attacks", "Fast and Attacks from range", "Character SPD +5%", 5,  3,   1,  1,    0.00f,   0.05f,      0.75f,    SKYBLUE  },
 };
 
-enum GameState { STATE_CLASS_SELECT, STATE_PLAYING };
+enum GameState {
+    STATE_MAIN_MENU,
+    STATE_CLASS_SELECT,
+    STATE_LEADERBOARD,
+    STATE_OPTIONS,
+    STATE_PLAYING,
+    STATE_NAME_ENTRY
+};
+// for options key binds
+enum InputAction {
+    ACTION_UP,
+    ACTION_DOWN,
+    ACTION_LEFT,
+    ACTION_RIGHT,
+    ACTION_ATTACK,
+    ACTION_COUNT
+};
+
+const char* ACTION_NAMES[ACTION_COUNT] = { "MOVE UP", "MOVE DOWN", "MOVE LEFT", "MOVE RIGHT", "ATTACK" };
+const int DEFAULT_KEYS[ACTION_COUNT] = { KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE };
+const char* SETTINGS_FILE = "settings.txt";
+const char* LEADERBOARD_FILE = "leaderboard.txt";
+const int LEADERBOARD_MAX = 10;
+const int NAME_MAX_LEN = 12;
+const float RUN_END_DELAY = 1.5f; //death animation play before name entry
+
+//shared by all menu buttons
+Sound ui_click = {};
+
+struct GameSettings {
+    float volume = 0.8f;
+    int keys[ACTION_COUNT] = { KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE };
+};
+
+struct OptionsUI {
+    int waiting_action = -1;
+    int pending_mouse = -1;
+    bool confirm_reset = false;
+    bool dragging_volume = false;
+};
+
+struct LeaderboardEntry {
+    std::string name;
+    int score;
+    int wave;
+    int player_class;
+    float seconds;
+};
 
 enum EnemyType { ENEMY_CHASER, ENEMY_SPLITTER, ENEMY_WIZARD };
 
@@ -139,19 +195,23 @@ struct PlayerComponent {
     int damage;
     int projectile_count;
     float speed_boost_timer;
-    PlayClass player_class;
-    float attack_cooldown_timer;
+    PlayerClass player_class;
+    float attack_cooldown;
     bool just_attacked = false; //for attack animations
+    bool just_hurt = false; //hit animation
+    bool is_dead = false; //death animation
 };
 
 struct HealthComponent {
     int hp;
+    int max_hp;
 };
 
 struct EnemyComponent {};
 
 struct BulletComponent {
     int damage;
+    ProjectileId sprite = ProjectileId::NORMAL_ARROW;
 };
 
 struct WizardComponent {
@@ -163,6 +223,16 @@ struct EnemyBulletComponent {
 };
 
 struct SpeedPowerupComponent {};
+
+struct AnimationComponent {
+    CharacterId character;
+    AnimState state = AnimState::IDLE;
+    int frame = 0;
+    float timer = 0.0f;
+    bool finished = false; //turns to true a non-looping animation ended
+    bool facing_left = false; //for flipping the sprite when facing left
+    float scale = 3.0f; //scale of the sprite
+};
 
 //RandomFloat helper
 float RandomFloat(float min, float max) {
@@ -189,18 +259,26 @@ entt::entity SpawnAsteroid(entt::registry& registry, Vector2 position) {
 }
 */
 
-entt::entity SpawnPlayer(entt::registry& registry, Vector2 position, PlayerClass player_class) {
-    const ClassStats& stats = CLASS_STATS[player_class];   // ADDED
+entt::entity SpawnPlayer(entt::registry& registry, Vector2 position, PlayerClass player_class, const SpriteAssetBank& sprites) {
+    const ClassStats& stats = CLASS_STATS[player_class];
     entt::entity e = registry.create();
     int max_hp = (int)ceilf(stats.hp * (1.0f + stats.hp_bonus)); // Apply HP bonus for Knight
     float speed = PLAYER_SPEED * (1.0f + stats.speed_bonus); // Apply speed bonus for Archer
-
+    float attack_cd = stats.attack_cooldown;
+    if (player_class == ARCHER) {
+        const AnimStrip& atk = sprites.GetCharacter(CharacterId::ARCHER).Get(AnimState::ATTACK01);
+        if (atk.loaded && atk.frameCount > 0 && atk.fps > 0.0f) {
+            attack_cd = (float)atk.frameCount / atk.fps;
+        }
+    }
+    CharacterId sprite = (player_class == KNIGHT) ? CharacterId::SWORDSMAN : CharacterId::ARCHER;
+    registry.emplace<AnimationComponent>(e,sprite);
     registry.emplace<TransformComponent>(e, position);
     registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
     registry.emplace<CircleComponent>(e, PLAYER_RADIUS);
     registry.emplace<ColorComponent>(e, stats.color);
-    registry.emplace<PlayerComponent>(e, speed, Vector2{ 1.0f, 0.0f }, 0.0f, 0.0f, stats.damage, stats.projectiles, 0.0f);
-    registry.emplace<HealthComponent>(e, max_hp);
+    registry.emplace<PlayerComponent>(e, speed, Vector2{ 1.0f, 0.0f }, 0.0f, 0.0f, stats.damage, stats.projectiles, 0.0f, player_class, attack_cd);
+    registry.emplace<HealthComponent>(e, max_hp, max_hp);
     return e;
 }
 
@@ -213,7 +291,7 @@ entt::entity SpawnChaser(entt::registry& registry, Vector2 position) {
     registry.emplace<ColorComponent>(e, RED);
     registry.emplace<ChaserComponent>(e, CHASER_SPEED);
     registry.emplace<EnemyComponent>(e);
-    registry.emplace<HealthComponent>(e, CHASER_HP);
+    registry.emplace<HealthComponent>(e, CHASER_HP, CHASER_HP);
 
     return e;
 }
@@ -227,7 +305,7 @@ entt::entity SpawnSplitter(entt::registry& registry, Vector2 position) {
     registry.emplace<ColorComponent>(e, ORANGE);
     registry.emplace<ChaserComponent>(e, SPLITTER_SPEED);
     registry.emplace<EnemyComponent>(e);
-    registry.emplace<HealthComponent>(e, SPLITTER_HP);
+    registry.emplace<HealthComponent>(e, SPLITTER_HP, SPLITTER_HP);
     registry.emplace<SplitOnDestroyComponent>(e, SPLITTER_PIECES);
 
     return e;
@@ -242,7 +320,7 @@ entt::entity SpawnMiniSplitter(entt::registry& registry, Vector2 position) {
     registry.emplace<ColorComponent>(e, GOLD);
     registry.emplace<ChaserComponent>(e, MINI_SPEED);
     registry.emplace<EnemyComponent>(e);
-    registry.emplace<HealthComponent>(e, MINI_HP);
+    registry.emplace<HealthComponent>(e, MINI_HP, MINI_HP);
 
     return e;
 }
@@ -255,7 +333,7 @@ entt::entity SpawnWizard(entt::registry& registry, Vector2 position) {
     registry.emplace<CircleComponent>(e, WIZARD_RADIUS);
     registry.emplace<ColorComponent>(e, PURPLE);
     registry.emplace<EnemyComponent>(e);
-    registry.emplace<HealthComponent>(e, WIZARD_HP);
+    registry.emplace<HealthComponent>(e, WIZARD_HP, WIZARD_HP);
     registry.emplace<WizardComponent>(e, RandomFloat(0.5f, WIZARD_SHOOT_COOLDOWN));
 
     return e;
@@ -282,19 +360,19 @@ entt::entity SpawnBoss(entt::registry& registry, Vector2 position) {
     registry.emplace<ColorComponent>(e, MAROON);
     registry.emplace<ChaserComponent>(e, BOSS_SPEED);
     registry.emplace<EnemyComponent>(e);
-    registry.emplace<HealthComponent>(e, BOSS_HP);
+    registry.emplace<HealthComponent>(e, BOSS_HP, BOSS_HP);
 
     return e;
 }
 
-entt::entity SpawnBullet(entt::registry& registry, Vector2 position, Vector2 direction, int damage) {
+entt::entity SpawnBullet(entt::registry& registry, Vector2 position, Vector2 direction, int damage, ProjectileId sprite = ProjectileId::NORMAL_ARROW) {
     entt::entity e = registry.create();
 
     registry.emplace<TransformComponent>(e, position);
     registry.emplace<VelocityComponent>(e, Vector2Scale(direction, BULLET_SPEED));
     registry.emplace<CircleComponent>(e, BULLET_RADIUS);
     registry.emplace<ColorComponent>(e, BLACK);
-    registry.emplace<BulletComponent>(e, damage);   // CHANGED: was BULLET_DAMAGE
+    registry.emplace<BulletComponent>(e, damage, sprite);   // CHANGED: was BULLET_DAMAGE
     registry.emplace<SelfDestructComponent>(e, BULLET_LIFETIME);
 
     return e;
@@ -313,12 +391,71 @@ entt::entity SpawnEnemyBullet(entt::registry& registry, Vector2 position, Vector
     return e;
 }
 
-Vector2 RandomEdgePosition() {
-    int side = GetRandomValue(0, 3);
-    if (side == 0) return { RandomFloat(0.0f, (float)WINDOW_WIDTH), 0.0f };
-    if (side == 1) return { RandomFloat(0.0f, (float)WINDOW_WIDTH), (float)WINDOW_HEIGHT };
-    if (side == 2) return { 0.0f, RandomFloat(0.0f, (float)WINDOW_HEIGHT) };
-    return { (float)WINDOW_WIDTH, RandomFloat(0.0f, (float)WINDOW_HEIGHT) };
+void UpdateAnimations(entt::registry& registry, const SpriteAssetBank& bank, float delta_time) {
+    auto view = registry.view<AnimationComponent, PlayerComponent, VelocityComponent>();
+    for (auto e : view) {
+        AnimationComponent& anim = registry.get<AnimationComponent>(e);
+        PlayerComponent& player = registry.get<PlayerComponent>(e);
+        Vector2 vel = registry.get<VelocityComponent>(e).velocity;
+
+        //where the player is facing
+        if (!player.is_dead) {
+            if (player.facing.x < -0.01f) anim.facing_left = true;
+            if (player.facing.x >  0.01f) anim.facing_left = false;
+        }
+
+        if (player.is_dead) {
+            if (anim.state != AnimState::DEATH) {
+                anim.state = AnimState::DEATH;
+                anim.frame = 0;
+                anim.timer = 0.0f;
+                anim.finished = false;
+            }
+            player.just_hurt = false;
+            player.just_attacked = false;
+        }
+        else if (player.just_hurt) {
+            anim.state = AnimState::HURT;
+            anim.frame = 0;
+            anim.timer = 0.0f;
+            anim.finished = false;
+            player.just_hurt = false;
+            player.just_attacked = false;
+        }
+        else {
+            bool hurt_playing = (anim.state == AnimState::HURT) && !anim.finished;
+
+            if (!hurt_playing) {
+                if (player.just_attacked) {
+                    anim.state = AnimState::ATTACK01;
+                    anim.frame = 0;
+                    anim.timer = 0.0f;
+                    anim.finished = false;
+                    player.just_attacked = false;
+                } else if (anim.state != AnimState::ATTACK01 || anim.finished) {
+                    AnimState wanted = (Vector2Length(vel) > 0.0f) ? AnimState::WALK : AnimState::IDLE;
+                    if (wanted != anim.state) {
+                        anim.state = wanted;
+                        anim.frame = 0;
+                        anim.timer = 0.0f;
+                        anim.finished = false;
+                    }
+                }
+            }
+        }
+        
+        const AnimStrip& strip = bank.GetCharacter(anim.character).Get(anim.state);
+        if (strip.frameCount <= 0 || strip.fps <= 0.0f) continue;
+
+        anim.timer += delta_time;
+        float frame_time = 1.0f / strip.fps;
+        while (anim.timer >= frame_time) {
+            anim.timer -= frame_time;
+            if (anim.frame + 1 < strip.frameCount) anim.frame++;
+            else if (strip.loop) anim.frame = 0;
+            else anim.finished = true;
+        }
+    }
 }
 
 bool FindNearestPlayer(entt::registry& registry, Vector2 from, Vector2& result) {
@@ -327,6 +464,7 @@ bool FindNearestPlayer(entt::registry& registry, Vector2 from, Vector2& result) 
 
     auto players = registry.view<PlayerComponent, TransformComponent>();
     for (auto p : players) {
+        if (registry.get<PlayerComponent>(p).is_dead) continue; // Skip dead players
         Vector2 pos = registry.get<TransformComponent>(p).position;
         float d = Vector2Distance(from, pos);
         if (!found || d < best_distance) {
@@ -340,28 +478,215 @@ bool FindNearestPlayer(entt::registry& registry, Vector2 from, Vector2& result) 
 
 void HurtPlayer(entt::registry& registry, entt::entity player_entity, int damage) {
     PlayerComponent& player = registry.get<PlayerComponent>(player_entity);
-    if (player.invincible_timer > 0.0f) return;
+    if (player.is_dead || player.invincible_timer > 0.0f) return;
 
     HealthComponent& health = registry.get<HealthComponent>(player_entity);
     health.hp -= damage;
-    player.invincible_timer = INVINCIBLE_TIME;
 
     if (health.hp <= 0) {
-        registry.emplace_or_replace<DestroyComponent>(player_entity);
+        health.hp = 0;
+        player.is_dead = true;
+        player.invincible_timer = 0.0f;
+    } else {
+        player.invincible_timer = INVINCIBLE_TIME;
+        player.just_hurt = true;
     }
 }
 
-void PlayerMovement(entt::registry& registry, float delta_time) {
+int EncodeMouseBind(int button) {
+    return -(button + 1);
+}
+
+bool IsMouseBind(int bind) {
+    return bind < 0;
+}
+
+int DecodeMouseBind(int bind) {
+    return -bind - 1;
+}
+
+bool BindDown(int key) {
+    if (key == KEY_NULL) return false;
+    if (IsMouseBind(key)) {
+        int mb = DecodeMouseBind(key);
+        return mb >= MOUSE_BUTTON_LEFT && mb <= MOUSE_BUTTON_BACK && IsMouseButtonDown(mb);
+    }
+    return IsKeyDown(key);
+}
+
+const char* KeyName(int key) {
+    if (key == KEY_NULL) return "";
+    if (IsMouseBind(key)) {
+        switch (DecodeMouseBind(key)) {
+            case MOUSE_BUTTON_LEFT: return "LMB";
+            case MOUSE_BUTTON_RIGHT: return "RMB";
+            case MOUSE_BUTTON_MIDDLE: return "MMB";
+            case MOUSE_BUTTON_SIDE: return "MOUSE 4";
+            case MOUSE_BUTTON_EXTRA: return "MOUSE 5";
+            case MOUSE_BUTTON_FORWARD: return "MOUSE 6";
+            case MOUSE_BUTTON_BACK: return "MOUSE 7";
+            default: return "MOUSE";
+        }
+    }
+    if (key >= KEY_A && key <= KEY_Z) return TextFormat("%c", key);
+    if (key >= KEY_ZERO && key <= KEY_NINE) return TextFormat("%c", key);
+    if (key >= KEY_KP_0 && key <= KEY_KP_9) return TextFormat("NUM %d", key - KEY_KP_0);
+    if (key >= KEY_F1 && key <= KEY_F12) return TextFormat("F%d", key - KEY_F1 + 1);
+    switch (key) {
+        case KEY_SPACE: return "SPACE";
+        case KEY_ENTER: return "ENTER";
+        case KEY_KP_ENTER: return "ENTER";
+        case KEY_TAB: return "TAB";
+        case KEY_BACKSPACE: return "BACKSPACE";
+        case KEY_UP: return "UP";
+        case KEY_DOWN: return "DOWN";
+        case KEY_LEFT: return "LEFT";
+        case KEY_RIGHT: return "RIGHT";
+        case KEY_LEFT_SHIFT: return "L-SHIFT";
+        case KEY_RIGHT_SHIFT: return "R-SHIFT";
+        case KEY_LEFT_CONTROL: return "L-CTRL";
+        case KEY_RIGHT_CONTROL: return "R-CTRL";
+        case KEY_LEFT_ALT: return "L-ALT";
+        case KEY_RIGHT_ALT: return "R-ALT";
+        default: return TextFormat("KEY %d", key);
+    }
+}
+
+void LoadSettings(GameSettings& settings) {
+    std::ifstream file(SETTINGS_FILE);
+    if (!file.is_open()) return;
+
+    std::string line;
+    while (std::getline(file, line)) {
+        std::istringstream iss(line);
+        std::string tag;
+        if (!(iss >> tag)) continue;
+        if (tag == "volume") {
+            float v = settings.volume;
+            if (iss >> v) settings.volume = Clamp(v, 0.0f, 1.0f);
+        } else if (tag.rfind("key", 0) == 0 && tag.size() == 4) {
+            int idx = tag[3] - '0';
+            int k = 0;
+            if (idx >= 0 && idx < ACTION_COUNT && (iss >> k)) {
+                settings.keys[idx] = k;
+            }
+        }
+    }
+}
+
+void SaveSettings(const GameSettings& settings) {
+    std::ofstream file(SETTINGS_FILE);
+    if (!file.is_open()) return;
+
+    file << "volume " << TextFormat("%.2f", settings.volume) << "\n";
+    for (int i = 0; i < ACTION_COUNT; i++) {
+        file << "key" << i << " " << settings.keys[i] << "\n";
+    }
+}
+
+void SortLeaderboard(std::vector<LeaderboardEntry>& board) {
+    std::stable_sort(board.begin(), board.end(), [](const LeaderboardEntry& a, const LeaderboardEntry& b) {
+        if (a.score != b.score) return a.score > b.score;
+        if (a.wave != b.wave) return a.wave > b.wave;
+        return a.seconds < b.seconds;
+    });
+    if ((int)board.size() > LEADERBOARD_MAX) {
+        board.resize(LEADERBOARD_MAX);
+    }
+}
+
+void LoadLeaderboard(std::vector<LeaderboardEntry>& board) {
+    board.clear();
+    std::ifstream file(LEADERBOARD_FILE);
+    if (!file.is_open()) return;
+
+    std::string line;
+    while (std::getline(file, line)) {
+        std::istringstream iss(line);
+        LeaderboardEntry entry;
+        if (!(iss >> entry.score >> entry.wave >> entry.player_class >> entry.seconds)) continue;
+        std::getline(iss >> std::ws, entry.name);
+        if (entry.name.empty()) entry.name = "PLAYER";
+        if (entry.player_class < 0 || entry.player_class > 1) entry.player_class = 0;
+        board.push_back(entry);
+    }
+    SortLeaderboard(board);
+}
+
+void SaveLeaderboard(const std::vector<LeaderboardEntry>& board) {
+    std::ofstream file(LEADERBOARD_FILE);
+    if (!file.is_open()) return;
+
+    for (const auto& entry : board) {
+        file << entry.score << " " << entry.wave << " " << entry.player_class << " " << entry.seconds << " " << entry.name << "\n";
+    }
+}
+
+void UpdateArenaCameraFromPlayer(Camera2D& camera, const ArenaMap& map, entt::registry& registry) {
+    auto view = registry.view<PlayerComponent, TransformComponent>();
+    if (view.begin() != view.end()) {
+        Vector2 pos = registry.get<TransformComponent>(*view.begin()).position;
+        UpdateArenaCamera(camera, map, pos, WINDOW_WIDTH, WINDOW_HEIGHT);
+    }
+}
+
+Vector2 FindOffscreenSpawnPos(const ArenaMap& map, const Camera2D& camera, float radius) {
+    float min_x = map.floor_bounds.x + radius;
+    float max_x = map.floor_bounds.x + map.floor_bounds.width - radius;
+    float min_y = map.floor_bounds.y + radius;
+    float max_y = map.floor_bounds.y + map.floor_bounds.height - radius;
+
+    if (max_x < min_x) {
+        min_x = max_x = map.floor_bounds.x + map.floor_bounds.width * 0.5f;
+    }
+    if (max_y < min_y) {
+        min_y = max_y = map.floor_bounds.y + map.floor_bounds.height * 0.5f;
+    }
+
+    Rectangle cam_rect = GetCameraWorldRect(camera, WINDOW_WIDTH, WINDOW_HEIGHT);
+
+    for (int attempt = 0; attempt < 64; attempt++) {
+        Vector2 candidate{ RandomFloat(min_x, max_x), RandomFloat(min_y, max_y) };
+        if (!CheckCollisionCircleRec(candidate, radius + SPAWN_CAMERA_MARGIN, cam_rect) &&
+            !CollidesWithMap(map, candidate, radius, WINDOW_WIDTH, WINDOW_HEIGHT)) {
+            return candidate;
+        }
+    }
+
+    //fallback: farthest valid corner or edge midpoint of the walkable floor
+    float mid_x = (min_x + max_x) * 0.5f;
+    float mid_y = (min_y + max_y) * 0.5f;
+    Vector2 candidates[8] = {
+        { min_x, min_y }, { max_x, min_y }, { min_x, max_y }, { max_x, max_y },
+        { mid_x, min_y }, { mid_x, max_y }, { min_x, mid_y }, { max_x, mid_y }
+    };
+
+    Vector2 best = candidates[0];
+    float best_dist_sq = -1.0f;
+    for (int i = 0; i < 8; i++) {
+        if (CollidesWithMap(map, candidates[i], radius, WINDOW_WIDTH, WINDOW_HEIGHT)) continue;
+        float d2 = Vector2DistanceSqr(candidates[i], camera.target);
+        if (d2 > best_dist_sq) {
+            best_dist_sq = d2;
+            best = candidates[i];
+        }
+    }
+    return best;
+}
+
+void PlayerMovement(entt::registry& registry, float delta_time, const GameSettings& settings) {
     auto view = registry.view<PlayerComponent, VelocityComponent>();
     for (auto e : view) {
         PlayerComponent& p = registry.get<PlayerComponent>(e);
         VelocityComponent& v = registry.get<VelocityComponent>(e);
 
+        if (p.is_dead) {v.velocity = { 0.0f, 0.0f }; continue;} // Stop movement if dead
+
         Vector2 dir = { 0.0f, 0.0f };
-        if (IsKeyDown(KEY_W)) dir.y -= 1.0f;
-        if (IsKeyDown(KEY_S)) dir.y += 1.0f;
-        if (IsKeyDown(KEY_A)) dir.x -= 1.0f;
-        if (IsKeyDown(KEY_D)) dir.x += 1.0f;
+        if (BindDown(settings.keys[ACTION_UP])) dir.y -= 1.0f;
+        if (BindDown(settings.keys[ACTION_DOWN])) dir.y += 1.0f;
+        if (BindDown(settings.keys[ACTION_LEFT])) dir.x -= 1.0f;
+        if (BindDown(settings.keys[ACTION_RIGHT])) dir.x += 1.0f;
 
         if (Vector2Length(dir) > 0.0f) {
             dir = Vector2Normalize(dir);
@@ -378,16 +703,16 @@ void PlayerMovement(entt::registry& registry, float delta_time) {
     }
 }
 
-void PlayerShoot(entt::registry& registry, float delta_time) {
+void PlayerShoot(entt::registry& registry, float delta_time, const GameSettings& settings) {
     auto view = registry.view<PlayerComponent>();
     for (auto e : view) {
         PlayerComponent& p = registry.get<PlayerComponent>(e);
-        if (p.player_class != ARCHER) continue; // Only allow shooting for Archer class
+        if (p.is_dead || p.player_class != ARCHER) continue; // Only allow shooting for living Archer
         Vector2 pos = registry.get<TransformComponent>(e).position;
 
         p.shoot_timer -= delta_time;
 
-        if (IsKeyDown(KEY_SPACE) && p.shoot_timer <= 0.0f) {
+        if (BindDown(settings.keys[ACTION_ATTACK]) && p.shoot_timer <= 0.0f) {
             for (int i = 0; i < p.projectile_count; i++) {
                 float offset = (i - (p.projectile_count - 1) / 2.0f) * SPREAD_ANGLE;
                 Vector2 direction = Vector2Rotate(p.facing, offset);
@@ -405,9 +730,51 @@ Vector2 GetMeleeCenter(Vector2 player_pos, Vector2 facing) {
     return Vector2Add(player_pos, Vector2Scale(facing, MELEE_RANGE));
 }
 
-void PlayerMelee(entt::registry& registry, float delta_time) {
-    
+void PlayerMelee(entt::registry& registry, float delta_time, const GameSettings& settings) {
+    auto players = registry.view<PlayerComponent, TransformComponent>();
+    auto enemies = registry.view<EnemyComponent, TransformComponent, HealthComponent, CircleComponent>();
+
+    for (auto p : players) {
+        PlayerComponent& player = registry.get<PlayerComponent>(p);
+        if (player.is_dead || player.player_class != KNIGHT) continue;
+
+        player.shoot_timer -= delta_time;
+        if (!BindDown(settings.keys[ACTION_ATTACK]) || player.shoot_timer > 0.0f) continue;
+
+        player.shoot_timer = player.attack_cooldown;
+        player.just_attacked = true;
+
+        Vector2 center = GetMeleeCenter(registry.get<TransformComponent>(p).position, player.facing);
+
+        for (auto e : enemies) {
+            if (registry.all_of<DestroyComponent>(e)) continue; // Skip already destroyed enemies
+            
+            Vector2 enemy_pos = registry.get<TransformComponent>(e).position;
+            float e_radius = registry.get<CircleComponent>(e).radius;
+
+            if(CheckCollisionCircles(center, MELEE_RADIUS, enemy_pos, e_radius)) {
+                HealthComponent& health = registry.get<HealthComponent>(e);
+                health.hp -= player.damage;
+                if (health.hp <= 0) {
+                    registry.emplace_or_replace<DestroyComponent>(e);
+                }
+            }
+        }
+    }
 }
+
+//just to draw the melee hitbox for testing purposes
+void DrawMeleeHitbox(entt::registry& registry) {
+    auto view = registry.view<PlayerComponent, TransformComponent, AnimationComponent>();
+    for (auto e : view) {
+        const PlayerComponent& p = registry.get<PlayerComponent>(e);
+        const AnimationComponent& anim = registry.get<AnimationComponent>(e);
+        if (p.player_class != KNIGHT || anim.state != AnimState::ATTACK01) continue;
+        Vector2 center = GetMeleeCenter(registry.get<TransformComponent>(e).position, p.facing);
+        DrawCircleLinesV(center, MELEE_RADIUS, RED);
+    }
+}
+
 
 void CircleMovement(entt::registry& registry, float delta_time) {
     auto view = registry.view<TransformComponent, VelocityComponent>();
@@ -418,21 +785,65 @@ void CircleMovement(entt::registry& registry, float delta_time) {
     }
 }
 
-void KeepInScreen(entt::registry& registry) {
-    auto view = registry.view<TransformComponent, CircleComponent>(entt::exclude<BulletComponent, EnemyBulletComponent>);
+void ResolveArenaCollisions(entt::registry& registry, const ArenaMap& map) {
+    auto view = registry.view<TransformComponent, CircleComponent>(entt::exclude<BulletComponent, EnemyBulletComponent, SpeedPowerupComponent>);
     for (auto e : view) {
         auto& t = registry.get<TransformComponent>(e);
         float r = registry.get<CircleComponent>(e).radius;
+        ResolveCircleMapCollision(map, t.position, r, WINDOW_WIDTH, WINDOW_HEIGHT);
+    }
+}
 
-        t.position.x = Clamp(t.position.x, r, WINDOW_WIDTH - r);
-        t.position.y = Clamp(t.position.y, r, WINDOW_HEIGHT - r);
+void DestroyBulletsOnWalls(entt::registry& registry, const ArenaMap& map) {
+    if (!map.loaded) return;
+
+    auto player_bullets = registry.view<BulletComponent, TransformComponent, CircleComponent>();
+    for (auto b : player_bullets) {
+        Vector2 pos = registry.get<TransformComponent>(b).position;
+        float r = registry.get<CircleComponent>(b).radius;
+        if (CollidesWithMap(map, pos, r, WINDOW_WIDTH, WINDOW_HEIGHT)) {
+            registry.emplace_or_replace<DestroyComponent>(b);
+        }
+    }
+
+    auto enemy_bullets = registry.view<EnemyBulletComponent, TransformComponent, CircleComponent>();
+    for (auto b : enemy_bullets) {
+        Vector2 pos = registry.get<TransformComponent>(b).position;
+        float r = registry.get<CircleComponent>(b).radius;
+        if (CollidesWithMap(map, pos, r, WINDOW_WIDTH, WINDOW_HEIGHT)) {
+            registry.emplace_or_replace<DestroyComponent>(b);
+        }
     }
 }
 
 void DrawCircles(entt::registry& registry) {
-    auto view = registry.view<TransformComponent, CircleComponent, ColorComponent>(entt::exclude<SpeedPowerupComponent>);
+    auto view = registry.view<TransformComponent, CircleComponent, ColorComponent>(entt::exclude<SpeedPowerupComponent, AnimationComponent, BulletComponent>);
     for (auto e : view) {
         DrawCircleV(registry.get<TransformComponent>(e).position, registry.get<CircleComponent>(e).radius, registry.get<ColorComponent>(e).color);
+    }
+}
+
+void DrawBullets(entt::registry& registry, const SpriteAssetBank& bank) {
+    auto view = registry.view<BulletComponent, TransformComponent, VelocityComponent, CircleComponent, ColorComponent>();
+    for (auto e : view) {
+        const BulletComponent& bullet = registry.get<BulletComponent>(e);
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+        Vector2 vel = registry.get<VelocityComponent>(e).velocity;
+        float r = registry.get<CircleComponent>(e).radius;
+        Color color = registry.get<ColorComponent>(e).color;
+
+        const ProjectileSprite& proj = bank.GetProjectile(bullet.sprite);
+        if (proj.loaded && proj.tex.id != 0) {
+            float angle = atan2f(vel.y, vel.x) * RAD2DEG;
+            Rectangle src{ 0.0f, 0.0f, (float)proj.frameWidth, (float)proj.frameHeight };
+            float draw_w = (float)proj.frameWidth * ARROW_SCALE;
+            float draw_h = (float)proj.frameHeight * ARROW_SCALE;
+            Rectangle dst{ pos.x, pos.y, draw_w, draw_h };
+            Vector2 origin{ draw_w * 0.5f, draw_h * 0.5f };
+            DrawTexturePro(proj.tex, src, dst, origin, angle, WHITE);
+        } else {
+            DrawCircleV(pos, r, color);
+        }
     }
 }
 
@@ -442,9 +853,313 @@ int ClassSelectInput() {
     return -1;
 }
 
-void DrawClassSelect(const PlayerHud& hud) {
-    const char* title = "CHOOSE YOUR CLASS";
-    DrawText(title, (WINDOW_WIDTH - MeasureText(title, 48)) / 2, 70, 48, BLACK);
+void DrawPixelButton(Rectangle rect, const char* label, int fontSize, bool hovered, bool pressed) {
+    int x = (int)rect.x;
+    int y = (int)rect.y + (pressed ? 2 : 0);
+    int w = (int)rect.width;
+    int h = (int)rect.height;
+    int p = 4; //pixel block size
+
+    //outline
+    DrawRectangle(x + 4 * p, y,         w - 8 * p, h,         BLACK);
+    DrawRectangle(x + 2 * p, y + p,     w - 4 * p, h - 2 * p, BLACK);
+    DrawRectangle(x + p,     y + 2 * p, w - 2 * p, h - 4 * p, BLACK);
+    DrawRectangle(x,         y + 3 * p, w,         h - 6 * p, BLACK);
+
+    Color fill = hovered ? Color{ 232, 232, 232, 255 } : Color{ 200, 200, 200, 255 };
+    DrawRectangle(x + 4 * p, y + p,     w - 8 * p, h - 2 * p, fill);
+    DrawRectangle(x + 2 * p, y + 2 * p, w - 4 * p, h - 4 * p, fill);
+    DrawRectangle(x + p,     y + 3 * p, w - 2 * p, h - 6 * p, fill);
+
+    Color highlight = pressed ? Color{ 150, 150, 150, 255 } : Color{ 245, 245, 245, 255 };
+    Color shadow    = pressed ? Color{ 235, 235, 235, 255 } : Color{ 140, 140, 140, 255 };
+    DrawRectangle(x + 4 * p, y + p,         w - 8 * p, p, highlight);
+    DrawRectangle(x + 4 * p, y + h - 2 * p, w - 8 * p, p, shadow);
+
+    //Center label
+    int textW = MeasureText(label, fontSize);
+    DrawText(label, x + (w - textW) / 2, y + (h - fontSize) / 2, fontSize, BLACK);
+}
+
+bool MenuButton(Rectangle rect, const char* label, int fontSize, bool enabled = true) {
+    Vector2 mouse = GetMousePosition();
+    bool hovered = enabled && CheckCollisionPointRec(mouse, rect);
+    bool pressed = hovered && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    bool clicked = hovered && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+
+    if (clicked && IsSoundValid(ui_click)) {
+        PlaySound(ui_click);
+    }
+
+    DrawPixelButton(rect, label, fontSize, hovered, pressed);
+    return clicked;
+}
+
+void DrawPixelPanel(Rectangle rect) {
+    int x = (int)rect.x;
+    int y = (int)rect.y;
+    int w = (int)rect.width;
+    int h = (int)rect.height;
+    int p = 4;
+    DrawRectangle(x, y, w, h, BLACK);
+    DrawRectangle(x + p, y + p, w - 2 * p, h - 2 * p, Color{ 200, 200, 200, 255 });
+    DrawRectangle(x + p, y + p, w - 2 * p, p, Color{ 245, 245, 245, 255 });
+    DrawRectangle(x + p, y + h - 2 * p, w - 2 * p, p, Color{ 140, 140, 140, 255 });
+}
+
+void DrawMenuBackground(const Texture2D& bg) {
+    if (bg.id != 0) {
+        float scale = WINDOW_WIDTH * 1.06f / (float)bg.width;
+        float dw = (float)bg.width * scale;
+        float dh = (float)bg.height * scale;
+        Rectangle src{ 0.0f, 0.0f, (float)bg.width, (float)bg.height };
+        Rectangle dst{ (WINDOW_WIDTH - dw) / 2.0f, -WINDOW_HEIGHT * 0.06f, dw, dh };
+        DrawTexturePro(bg, src, dst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+    } else {
+        ClearBackground(Color{ 30, 30, 46, 255 });
+    }
+}
+
+void DrawCenteredTitle(const char* text, int y, int size) {
+    int x = (WINDOW_WIDTH - MeasureText(text, size)) / 2;
+    DrawText(text, x + 4, y + 4, size, Color{ 0, 0, 0, 120 });
+    DrawText(text, x, y, size, WHITE);
+}
+
+GameState DrawMainMenu(const Texture2D& bg, bool& quit) {
+    DrawMenuBackground(bg);
+    DrawCenteredTitle("DUNGEON ARENA", 190, 80);
+
+    const float btnW = 310.0f;
+    const float btnH = 60.0f;
+    const float btnX = (WINDOW_WIDTH - btnW) / 2.0f;
+
+    GameState next = STATE_MAIN_MENU;
+    if (MenuButton(Rectangle{ btnX, 325.0f, btnW, btnH }, "START", 36)) {
+        next = STATE_CLASS_SELECT;
+    }
+    if (MenuButton(Rectangle{ btnX, 415.0f, btnW, btnH }, "LEADERBOARD", 28)) {
+        next = STATE_LEADERBOARD;
+    }
+    if (MenuButton(Rectangle{ btnX, 495.0f, btnW, btnH }, "OPTIONS", 36)) {
+        next = STATE_OPTIONS;
+    }
+    if (MenuButton(Rectangle{ btnX, 575.0f, btnW, btnH }, "EXIT", 36)) {
+        quit = true;
+    }
+    return next;
+}
+
+float VolumeSlider(Rectangle bounds, float value, bool& dragging, bool enabled) {
+    Vector2 mouse = GetMousePosition();
+    Rectangle hit{ bounds.x, bounds.y - 8.0f, bounds.width, bounds.height + 16.0f };
+
+    if (!enabled) {
+        dragging = false;
+    } else {
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, hit)) {
+            dragging = true;
+        }
+        if (dragging) {
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                value = Clamp((mouse.x - bounds.x) / bounds.width, 0.0f, 1.0f);
+            }
+            if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+                dragging = false;
+                if (IsSoundValid(ui_click)) PlaySound(ui_click);
+            }
+        }
+    }
+
+    DrawRectangleRec(bounds, Color{ 55, 55, 55, 255 });
+    int fill_w = (int)roundf((bounds.width - 4.0f) * value);
+    if (fill_w > 0) {
+        DrawRectangle((int)bounds.x + 2, (int)bounds.y + 2, fill_w, (int)bounds.height - 4, Color{ 200, 200, 200, 255 });
+    }
+    DrawRectangleLinesEx(bounds, 2.0f, BLACK);
+
+    int knob_w = 14;
+    int knob_h = (int)bounds.height + 12;
+    int knob_x = (int)(bounds.x + value * bounds.width) - knob_w / 2;
+    int knob_y = (int)bounds.y - 6;
+    DrawRectangle(knob_x, knob_y, knob_w, knob_h, Color{ 225, 225, 225, 255 });
+    DrawRectangleLines(knob_x, knob_y, knob_w, knob_h, BLACK);
+
+    return value;
+}
+
+bool DrawOptionsScreen(const Texture2D& bg, GameSettings& settings, OptionsUI& ui) {
+    DrawMenuBackground(bg);
+    DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Color{ 0, 0, 0, 110 });
+    DrawCenteredTitle("OPTIONS", 50, 64);
+
+    bool interact = !ui.confirm_reset && (ui.waiting_action == -1);
+
+    DrawText("MASTER VOLUME", 340, 170, 28, WHITE);
+    float new_vol = VolumeSlider(Rectangle{ 600.0f, 172.0f, 340.0f, 24.0f }, settings.volume, ui.dragging_volume, interact);
+    if (new_vol != settings.volume) {
+        settings.volume = new_vol;
+        SetMasterVolume(settings.volume);
+    }
+    DrawText(TextFormat("%d%%", (int)roundf(settings.volume * 100.0f)), 960, 170, 28, WHITE);
+
+    DrawCenteredTitle("KEYBINDS", 235, 32);
+
+    bool started_waiting = false;
+    bool was_waiting = (ui.waiting_action != -1);
+
+    for (int i = 0; i < ACTION_COUNT; i++) {
+        int y = 290 + i * 56;
+        DrawText(ACTION_NAMES[i], 360, y + 10, 26, WHITE);
+
+        const char* key_label = (ui.waiting_action == i) ? "WAITING..." : KeyName(settings.keys[i]);
+        if (MenuButton(Rectangle{ 600.0f, (float)y, 240.0f, 46.0f }, key_label, 24, interact)) {
+            ui.waiting_action = i;
+            ui.pending_mouse = -1;
+            started_waiting = true;
+            while (GetKeyPressed() != 0) {}
+        }
+
+        if (MenuButton(Rectangle{ 860.0f, (float)y, 140.0f, 46.0f }, "CLEAR", 22, interact)) {
+            settings.keys[i] = KEY_NULL;
+        }
+    }
+
+    if (ui.waiting_action != -1) {
+        const char* wait_msg = "Press a key or mouse button, ESC to cancel";
+        DrawText(wait_msg, (WINDOW_WIDTH - MeasureText(wait_msg, 20)) / 2, 572, 20, YELLOW);
+
+        if (!started_waiting) {
+            int k = GetKeyPressed();
+            if (k == KEY_ESCAPE) {
+                ui.waiting_action = -1;
+                ui.pending_mouse = -1;
+            } else if (k != 0) {
+                for (int j = 0; j < ACTION_COUNT; j++) {
+                    if (j != ui.waiting_action && settings.keys[j] == k) {
+                        settings.keys[j] = KEY_NULL;
+                    }
+                }
+                settings.keys[ui.waiting_action] = k;
+                ui.waiting_action = -1;
+                ui.pending_mouse = -1;
+            } else if (ui.pending_mouse == -1) {
+                for (int mb = MOUSE_BUTTON_LEFT; mb <= MOUSE_BUTTON_BACK; mb++) {
+                    if (IsMouseButtonPressed(mb)) {
+                        ui.pending_mouse = mb;
+                        break;
+                    }
+                }
+            } else if (IsMouseButtonReleased(ui.pending_mouse)) {
+                int encoded = EncodeMouseBind(ui.pending_mouse);
+                for (int j = 0; j < ACTION_COUNT; j++) {
+                    if (j != ui.waiting_action && settings.keys[j] == encoded) {
+                        settings.keys[j] = KEY_NULL;
+                    }
+                }
+                settings.keys[ui.waiting_action] = encoded;
+                if (IsSoundValid(ui_click)) PlaySound(ui_click);
+                ui.waiting_action = -1;
+                ui.pending_mouse = -1;
+            }
+        }
+    }
+
+    if (MenuButton(Rectangle{ 330.0f, 610.0f, 280.0f, 60.0f }, "DEFAULT", 32, interact)) {
+        ui.confirm_reset = true;
+    }
+
+    bool leave = false;
+    if (MenuButton(Rectangle{ 670.0f, 610.0f, 280.0f, 60.0f }, "BACK", 36, interact)) {
+        leave = true;
+    }
+
+    if (!was_waiting && ui.waiting_action == -1 && IsKeyPressed(KEY_ESCAPE)) {
+        if (ui.confirm_reset) ui.confirm_reset = false;
+        else leave = true;
+    }
+
+    if (ui.confirm_reset) {
+        DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Color{ 0, 0, 0, 150 });
+        DrawPixelPanel(Rectangle{ 380.0f, 250.0f, 520.0f, 220.0f });
+
+        const char* q = "Reset keybinds to default?";
+        DrawText(q, (WINDOW_WIDTH - MeasureText(q, 28)) / 2, 290, 28, BLACK);
+        const char* sub = "This cannot be undone.";
+        DrawText(sub, (WINDOW_WIDTH - MeasureText(sub, 20)) / 2, 330, 20, DARKGRAY);
+
+        if (MenuButton(Rectangle{ 440.0f, 390.0f, 180.0f, 56.0f }, "YES", 30)) {
+            for (int i = 0; i < ACTION_COUNT; i++) {
+                settings.keys[i] = DEFAULT_KEYS[i];
+            }
+            ui.confirm_reset = false;
+        }
+        if (MenuButton(Rectangle{ 660.0f, 390.0f, 180.0f, 56.0f }, "NO", 30)) {
+            ui.confirm_reset = false;
+        }
+    }
+
+    return leave;
+}
+
+bool DrawLeaderboardScreen(const Texture2D& bg, const Texture2D& icon, const std::vector<LeaderboardEntry>& board) {
+    DrawMenuBackground(bg);
+    DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Color{ 0, 0, 0, 110 });
+    DrawCenteredTitle("LEADERBOARD", 50, 64);
+
+    DrawRectangle(190, 140, 900, 420, Color{ 0, 0, 0, 120 });
+
+    Color hdr_col{ 255, 203, 0, 255 };
+    DrawText("RANK", 240, 160, 24, hdr_col);
+    DrawText("NAME", 340, 160, 24, hdr_col);
+    DrawText("CLASS", 620, 160, 24, hdr_col);
+    DrawText("WAVE", 760, 160, 24, hdr_col);
+    DrawText("TIME", 860, 160, 24, hdr_col);
+    int score_hdr_w = MeasureText("SCORE", 24);
+    DrawText("SCORE", 1060 - score_hdr_w, 160, 24, hdr_col);
+
+    if (board.empty()) {
+        const char* empty_msg = "No runs yet. Play a game to set a record!";
+        DrawText(empty_msg, (WINDOW_WIDTH - MeasureText(empty_msg, 26)) / 2, 330, 26, WHITE);
+    } else {
+        for (int i = 0; i < (int)board.size() && i < LEADERBOARD_MAX; i++) {
+            const LeaderboardEntry& e = board[i];
+            int y = 200 + i * 34;
+
+            Color row_col = WHITE;
+            if (i == 0) row_col = GOLD;
+            else if (i == 1) row_col = LIGHTGRAY;
+            else if (i == 2) row_col = Color{ 205, 127, 50, 255 };
+
+            if (i == 0 && icon.id != 0) {
+                Rectangle src{ 0.0f, 0.0f, (float)icon.width, (float)icon.height };
+                Rectangle dst{ 200.0f, (float)(y - 4), 28.0f, 28.0f };
+                DrawTexturePro(icon, src, dst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+            }
+
+            DrawText(TextFormat("#%d", i + 1), 240, y, 24, row_col);
+            DrawText(e.name.c_str(), 340, y, 24, row_col);
+
+            int cls = (e.player_class >= 0 && e.player_class <= 1) ? e.player_class : 0;
+            DrawText(CLASS_STATS[cls].name, 620, y, 24, row_col);
+            DrawText(TextFormat("%d", e.wave), 760, y, 24, row_col);
+
+            int total_secs = std::max(0, (int)e.seconds);
+            DrawText(TextFormat("%02d:%02d", total_secs / 60, total_secs % 60), 860, y, 24, row_col);
+
+            const char* score_str = TextFormat("%06d", std::max(0, e.score));
+            int sw = MeasureText(score_str, 24);
+            DrawText(score_str, 1060 - sw, y, 24, row_col);
+        }
+    }
+
+    bool back = MenuButton(Rectangle{ 485.0f, 600.0f, 310.0f, 60.0f }, "BACK", 36);
+    return back || IsKeyPressed(KEY_ESCAPE);
+}
+
+void DrawClassSelect(const PlayerHud& hud, const Texture2D& bg) {
+    DrawMenuBackground(bg);
+    DrawCenteredTitle("CHOOSE YOUR CLASS", 70, 48);
 
     const int card_width = 400;
     const int card_height = 380;
@@ -456,6 +1171,7 @@ void DrawClassSelect(const PlayerHud& hud) {
         const ClassStats& c = CLASS_STATS[i];
         int x = start_x + i * (card_width + gap);
 
+        DrawRectangle(x, y, card_width, card_height, Color{ 235, 235, 235, 230 });
         DrawRectangleLines(x, y, card_width, card_height, BLACK);
 
         const Texture2D& tex = (i == KNIGHT) ? hud.swordsmanIdleTex : hud.archerIdleTex;
@@ -484,7 +1200,7 @@ void DrawClassSelect(const PlayerHud& hud) {
     }
 
     const char* hint = "Press 1 for KNIGHT or 2 for ARCHER";
-    DrawText(hint, (WINDOW_WIDTH - MeasureText(hint, 22)) / 2, 590, 22, DARKGRAY);
+    DrawText(hint, (WINDOW_WIDTH - MeasureText(hint, 22)) / 2, 590, 22, WHITE);
 }
 
 void DrawFacing(entt::registry& registry) {
@@ -497,29 +1213,69 @@ void DrawFacing(entt::registry& registry) {
 }
 
 void DrawHealth(entt::registry& registry) {
-    auto view = registry.view<HealthComponent, TransformComponent, CircleComponent>();
+    auto view = registry.view<HealthComponent, TransformComponent, CircleComponent>(entt::exclude<PlayerComponent>);
     for (auto e : view) {
+        const HealthComponent& health = registry.get<HealthComponent>(e);
         Vector2 pos = registry.get<TransformComponent>(e).position;
         float r = registry.get<CircleComponent>(e).radius;
-        int hp = registry.get<HealthComponent>(e).hp;
-        DrawText(TextFormat("%d", hp), (int)pos.x - 5, (int)(pos.y - r - 22), 20, BLACK);
+
+        int w = (int)std::max(30.0f, r * 2.0f);
+        int h = 6;
+        int x = (int)(pos.x - w / 2.0f);
+        int y = (int)(pos.y - r - 12.0f);
+
+        float ratio = (health.max_hp > 0) ? Clamp((float)health.hp / (float)health.max_hp, 0.0f, 1.0f) : 0.0f;
+        int fill_w = (int)roundf(w * ratio);
+
+        DrawRectangle(x, y, w, h, Color{ 55, 55, 55, 255 });
+        if (fill_w > 0) {
+            DrawRectangle(x, y, fill_w, h, RED);
+        }
+        DrawRectangleLines(x, y, w, h, BLACK);
     }
 }
 
-void StartStage(entt::registry& registry, StageState& stage) {
+void DrawSprites(entt::registry& registry, const SpriteAssetBank& bank) {
+    auto view = registry.view<AnimationComponent, TransformComponent>();
+    for (auto e : view) {
+        const AnimationComponent& anim = registry.get<AnimationComponent>(e);
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+
+        const AnimStrip& strip = bank.GetCharacter(anim.character).Get(anim.state);
+        if (!strip.loaded) continue;
+
+        int frame = anim.frame % strip.frameCount;
+        float cell = (float)strip.frameSize;
+        float size = cell * anim.scale;
+
+        Rectangle src = { frame * cell, 0.0f, anim.facing_left ? -cell : cell, cell };
+        Rectangle dst = { pos.x, pos.y, size, size };
+        Vector2 origin = { size / 2.0f, size / 2.0f }; //center sprite
+
+        DrawTexturePro(strip.tex,src,dst,origin,0.0f,WHITE);
+    }
+}
+
+void StartStage(entt::registry& registry, StageState& stage, const ArenaMap& map, const Camera2D& camera) {
     stage.spawn_queue.clear();
     stage.spawn_timer = 0.0f;
 
     int powerup_count = stage.number - 1;
-    for (int i = 0; i < powerup_count; i++) {
-        float strip_width = (WINDOW_WIDTH - 200.0f) / powerup_count;
-        float x = 100.0f + strip_width * i + RandomFloat(0.0f, strip_width);
-        float y = RandomFloat(100.0f, WINDOW_HEIGHT - 100.0f);
-        SpawnSpeedPowerup(registry, Vector2{ x, y });
+    if (powerup_count > 0) {
+        float pad = 60.0f;
+        float usable_w = std::max(40.0f, map.floor_bounds.width - pad * 2.0f);
+        float min_y = map.floor_bounds.y + pad;
+        float max_y = std::max(min_y, map.floor_bounds.y + map.floor_bounds.height - pad);
+        float strip_width = usable_w / powerup_count;
+        for (int i = 0; i < powerup_count; i++) {
+            float x = map.floor_bounds.x + pad + strip_width * i + RandomFloat(0.0f, strip_width);
+            float y = RandomFloat(min_y, max_y);
+            SpawnSpeedPowerup(registry, Vector2{ x, y });
+        }
     }
 
     if (stage.number == BOSS_STAGE) {
-        SpawnBoss(registry, Vector2{ WINDOW_WIDTH / 2.0f, 150.0f });
+        SpawnBoss(registry, FindOffscreenSpawnPos(map, camera, BOSS_RADIUS));
         return;
     }
 
@@ -534,14 +1290,14 @@ void StartStage(entt::registry& registry, StageState& stage) {
     }
 }
 
-void UpdateStage(entt::registry& registry, StageState& stage, float delta_time) {
+void UpdateStage(entt::registry& registry, StageState& stage, const ArenaMap& map, const Camera2D& camera, float delta_time) {
     if (stage.won) return;
 
     if (stage.break_timer > 0.0f) {
         stage.break_timer -= delta_time;
         if (stage.break_timer <= 0.0f) {
             stage.number++;
-            StartStage(registry, stage);
+            StartStage(registry, stage, map, camera);
         }
         return;
     }
@@ -553,7 +1309,12 @@ void UpdateStage(entt::registry& registry, StageState& stage, float delta_time) 
 
             int type = stage.spawn_queue.back();
             stage.spawn_queue.pop_back();
-            Vector2 pos = RandomEdgePosition();
+
+            float spawn_r = CHASER_RADIUS;
+            if (type == ENEMY_SPLITTER) spawn_r = SPLITTER_RADIUS;
+            else if (type == ENEMY_WIZARD) spawn_r = WIZARD_RADIUS;
+
+            Vector2 pos = FindOffscreenSpawnPos(map, camera, spawn_r);
 
             if (type == ENEMY_CHASER) {
                 SpawnChaser(registry, pos);
@@ -578,17 +1339,25 @@ void UpdateStage(entt::registry& registry, StageState& stage, float delta_time) 
 void DrawStageInfo(const StageState& stage) {
     if (stage.number == BOSS_STAGE) {
         const char* bossText = "BOSS STAGE";
-        DrawText(bossText, (WINDOW_WIDTH - MeasureText(bossText, 20)) / 2, 68, 20, MAROON);
+        int bx = (WINDOW_WIDTH - MeasureText(bossText, 20)) / 2;
+        DrawText(bossText, bx + 2, 70, 20, BLACK);
+        DrawText(bossText, bx, 68, 20, ORANGE);
     }
 
     if (stage.break_timer > 0.0f) {
         const char* text = "STAGE CLEARED";
-        DrawText(text, (WINDOW_WIDTH - MeasureText(text, 60)) / 2, WINDOW_HEIGHT / 2 - 30, 60, DARKGREEN);
+        int tx = (WINDOW_WIDTH - MeasureText(text, 60)) / 2;
+        int ty = WINDOW_HEIGHT / 2 - 30;
+        DrawText(text, tx + 2, ty + 2, 60, BLACK);
+        DrawText(text, tx, ty, 60, GREEN);
     }
 
     if (stage.won) {
         const char* text = "YOU WIN";
-        DrawText(text, (WINDOW_WIDTH - MeasureText(text, 60)) / 2, WINDOW_HEIGHT / 2 - 30, 60, DARKGREEN);
+        int tx = (WINDOW_WIDTH - MeasureText(text, 60)) / 2;
+        int ty = WINDOW_HEIGHT / 2 - 30;
+        DrawText(text, tx + 2, ty + 2, 60, BLACK);
+        DrawText(text, tx, ty, 60, GREEN);
     }
 }
 
@@ -839,54 +1608,252 @@ void SyncHudFromGame(entt::registry& registry, const StageState& stage, PlayerHu
     }
 }
 
+//bool to know if the player is alive
+bool IsPlayerAlive(entt::registry& registry) {
+    auto view = registry.view<PlayerComponent>();
+    for (auto e : view) {
+        if (!registry.get<PlayerComponent>(e).is_dead) return true;
+    }
+    return false;
+}
+
+void DrawGameScene(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const GameSettings& settings, const ArenaMap& arena, const Camera2D& camera) {
+    ClearBackground(ARENA_VOID_COLOR);
+    BeginMode2D(camera);
+    DrawArenaMap(arena, camera, WINDOW_WIDTH, WINDOW_HEIGHT);
+    DrawCircles(registry);
+    DrawBullets(registry, sprites);
+    DrawPowerups(registry);
+    DrawSprites(registry, sprites);
+    DrawMeleeHitbox(registry); //for melee testing
+    DrawHealth(registry);
+    EndMode2D();
+
+    DrawStageInfo(stage);
+    hud.Draw(WINDOW_WIDTH, WINDOW_HEIGHT);
+
+    auto key_label = [](int k) -> std::string {
+        const char* s = KeyName(k);
+        return (s[0] == '\0') ? "-" : s;
+    };
+    std::string hint = "Move: " + key_label(settings.keys[ACTION_UP]) + " "
+        + key_label(settings.keys[ACTION_LEFT]) + " "
+        + key_label(settings.keys[ACTION_DOWN]) + " "
+        + key_label(settings.keys[ACTION_RIGHT])
+        + "   Attack: " + key_label(settings.keys[ACTION_ATTACK]);
+    DrawText(hint.c_str(), 17, WINDOW_HEIGHT - 31, 20, BLACK);
+    DrawText(hint.c_str(), 16, WINDOW_HEIGHT - 32, 20, RAYWHITE);
+}
+
+bool DrawNameEntryScreen(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const GameSettings& settings, const ArenaMap& arena, const Camera2D& camera, std::string& run_name) {
+    int c = GetCharPressed();
+    while (c > 0) {
+        if (c >= 32 && c <= 126 && (int)run_name.size() < NAME_MAX_LEN) {
+            run_name.push_back((char)c);
+        }
+        c = GetCharPressed();
+    }
+    if (IsKeyPressed(KEY_BACKSPACE) && !run_name.empty()) {
+        run_name.pop_back();
+    }
+
+    DrawGameScene(registry, sprites, stage, hud, settings, arena, camera);
+    DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Color{ 0, 0, 0, 160 });
+
+    const char* title = stage.won ? "YOU WIN" : "GAME OVER";
+    Color title_col = stage.won ? Color{ 72, 215, 130, 255 } : RED;
+    int tx = (WINDOW_WIDTH - MeasureText(title, 56)) / 2;
+    DrawText(title, tx + 3, 153, 56, Color{ 0, 0, 0, 160 });
+    DrawText(title, tx, 150, 56, title_col);
+
+    DrawPixelPanel(Rectangle{ 360.0f, 230.0f, 560.0f, 260.0f });
+
+    const char* summary = TextFormat("SCORE: %06d   WAVE: %d", hud.state.score, stage.number);
+    DrawText(summary, (WINDOW_WIDTH - MeasureText(summary, 26)) / 2, 250, 26, BLACK);
+
+    const char* label = "NAME YOUR RUN:";
+    DrawText(label, (WINDOW_WIDTH - MeasureText(label, 24)) / 2, 295, 24, BLACK);
+
+    DrawRectangle(420, 330, 440, 50, WHITE);
+    DrawRectangleLines(420, 330, 440, 50, BLACK);
+
+    DrawText(run_name.c_str(), 432, 340, 30, BLACK);
+    if (((int)(GetTime() * 2.0)) % 2 == 0) {
+        int name_w = MeasureText(run_name.c_str(), 30);
+        DrawText("_", 432 + name_w + 2, 340, 30, BLACK);
+    }
+
+    const char* hint = "Press ENTER to save";
+    DrawText(hint, (WINDOW_WIDTH - MeasureText(hint, 18)) / 2, 386, 18, DARKGRAY);
+
+    bool save_clicked = MenuButton(Rectangle{ 515.0f, 410.0f, 250.0f, 56.0f }, "SAVE", 32);
+    return save_clicked || IsKeyPressed(KEY_ENTER);
+}
+
 int main() {
-    InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Roguelike");
+    InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Dungeon Arena");
+    InitAudioDevice();
+    ChangeDirectory(GetApplicationDirectory()); //just to make sure it finds the Game assets folder no matter where the executable is run from
+    SetExitKey(KEY_NULL);
     SetTargetFPS(FPS);
 
-    entt::registry registry;
-    GameState state = STATE_CLASS_SELECT;
-    StageState stage;
+    SpriteAssetBank sprites;
+    sprites.LoadAll("Game Assets");
 
+    ui_click = LoadSound("Game Assets/UI sounds/OGG/Minimalist1.ogg");
+
+    ArenaMap arena;
+    LoadArenaMap(arena, "Game Assets/Arena_Map/map.json", "Game Assets/Arena_Map/spritesheet.png", WINDOW_WIDTH, WINDOW_HEIGHT);
+    Camera2D camera = InitArenaCamera(Vector2{
+        arena.floor_bounds.x + arena.floor_bounds.width * 0.5f,
+        arena.floor_bounds.y + arena.floor_bounds.height * 0.5f
+    }, WINDOW_WIDTH, WINDOW_HEIGHT);
+
+    Texture2D menu_bg = LoadTexture("Game Assets/Arena_Map/blur_map.png");
+    if (menu_bg.id != 0) {
+        SetTextureFilter(menu_bg, TEXTURE_FILTER_BILINEAR);
+    }
+
+    Texture2D top1_icon = LoadTexture("Game Assets/Icons/Card + status Icon/top1leaderboard_icon.png");
+    if (top1_icon.id != 0) {
+        SetTextureFilter(top1_icon, TEXTURE_FILTER_POINT);
+    }
+
+    GameSettings settings;
+    LoadSettings(settings);
+    SetMasterVolume(settings.volume);
+
+    OptionsUI options_ui;
+    std::vector<LeaderboardEntry> leaderboard;
+    LoadLeaderboard(leaderboard);
+
+    entt::registry registry;
+    GameState state = STATE_MAIN_MENU;
+    StageState stage;
+    PlayerClass chosen_class = KNIGHT;
+    float run_end_timer = 0.0f;
+    std::string run_name;
+    bool quit = false;
 
     PlayerHud hud;
     hud.Init("Game Assets");
 
-    while (!WindowShouldClose()) {
+    while (!WindowShouldClose() && !quit) {
         float delta_time = GetFrameTime();
 
-        if (state == STATE_CLASS_SELECT) {
-            int choice = ClassSelectInput();
-            if (choice != -1) {
-                SpawnPlayer(registry, Vector2{ WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f }, (PlayerClass)choice);
-                StartStage(registry, stage);
-                hud.state.maxHp = (float)registry.get<HealthComponent>(player).hp;
-                hud.state.hp = hud.state.maxHp;
-                hud.state.maxArmor = static_cast<float>(CLASS_STATS[choice].armor);
-                hud.state.armor = hud.state.maxArmor;
-                hud.state.score = 0;
-                hud.state.elapsedSeconds = 0.0f;
-                hud.state.currentWave = stage.number;
-                hud.state.hero = (choice == ARCHER) ? HeroType::ARCHER : HeroType::SWORDSMAN;
+        if (state == STATE_MAIN_MENU) {
+            BeginDrawing();
+            ClearBackground(Color{ 30, 30, 46, 255 });
+            GameState next = DrawMainMenu(menu_bg, quit);
+            EndDrawing();
+
+            if (next == STATE_CLASS_SELECT) {
+                registry.clear();
+                stage = StageState{};
                 hud.ClearStatusEffects();
-                state = STATE_PLAYING;
+                run_end_timer = 0.0f;
+            }
+            state = next;
+            continue;
+        }
+
+        if (state == STATE_LEADERBOARD) {
+            BeginDrawing();
+            ClearBackground(Color{ 30, 30, 46, 255 });
+            bool back = DrawLeaderboardScreen(menu_bg, top1_icon, leaderboard);
+            EndDrawing();
+
+            if (back) {
+                state = STATE_MAIN_MENU;
+            }
+            continue;
+        }
+
+        if (state == STATE_OPTIONS) {
+            BeginDrawing();
+            ClearBackground(Color{ 30, 30, 46, 255 });
+            bool back = DrawOptionsScreen(menu_bg, settings, options_ui);
+            EndDrawing();
+
+            if (back) {
+                SaveSettings(settings);
+                options_ui = OptionsUI{};
+                state = STATE_MAIN_MENU;
+            }
+            continue;
+        }
+
+        if (state == STATE_CLASS_SELECT) {
+            if (IsKeyPressed(KEY_ESCAPE)) {
+                state = STATE_MAIN_MENU;
+            } else {
+                int choice = ClassSelectInput();
+                if (choice != -1) {
+                    chosen_class = (PlayerClass)choice;
+                    Vector2 spawn_pos{
+                        arena.floor_bounds.x + arena.floor_bounds.width * 0.5f,
+                        arena.floor_bounds.y + arena.floor_bounds.height * 0.5f
+                    };
+                    entt::entity player = SpawnPlayer(registry, spawn_pos, chosen_class, sprites);
+                    UpdateArenaCamera(camera, arena, spawn_pos, WINDOW_WIDTH, WINDOW_HEIGHT);
+                    StartStage(registry, stage, arena, camera);
+                    hud.state.maxHp = (float)registry.get<HealthComponent>(player).hp;
+                    hud.state.hp = hud.state.maxHp;
+                    hud.state.maxArmor = static_cast<float>(CLASS_STATS[choice].armor);
+                    hud.state.armor = hud.state.maxArmor;
+                    hud.state.score = 0;
+                    hud.state.elapsedSeconds = 0.0f;
+                    hud.state.currentWave = stage.number;
+                    hud.state.hero = (choice == ARCHER) ? HeroType::ARCHER : HeroType::SWORDSMAN;
+                    hud.ClearStatusEffects();
+                    run_end_timer = 0.0f;
+                    state = STATE_PLAYING;
+                }
             }
 
             BeginDrawing();
-            ClearBackground(WHITE);
-            DrawClassSelect(hud);
+            ClearBackground(Color{ 30, 30, 46, 255 });
+            DrawClassSelect(hud, menu_bg);
             EndDrawing();
             continue;
         }
 
-        UpdateStage(registry, stage, delta_time);
-        PlayerMovement(registry, delta_time);
-        PlayerShoot(registry, delta_time);
+        if (state == STATE_NAME_ENTRY) {
+            BeginDrawing();
+            bool save = DrawNameEntryScreen(registry, sprites, stage, hud, settings, arena, camera, run_name);
+            EndDrawing();
+
+            if (save) {
+                size_t first = run_name.find_first_not_of(' ');
+                size_t last = run_name.find_last_not_of(' ');
+                std::string clean_name = (first == std::string::npos) ? "PLAYER" : run_name.substr(first, last - first + 1);
+
+                leaderboard.push_back(LeaderboardEntry{
+                    clean_name,
+                    hud.state.score,
+                    stage.number,
+                    (int)chosen_class,
+                    hud.state.elapsedSeconds
+                });
+                SortLeaderboard(leaderboard);
+                SaveLeaderboard(leaderboard);
+                state = STATE_MAIN_MENU;
+            }
+            continue;
+        }
+
+        UpdateStage(registry, stage, arena, camera, delta_time);
+        PlayerMovement(registry, delta_time, settings);
+        PlayerShoot(registry, delta_time, settings);
+        PlayerMelee(registry, delta_time, settings);
         ChaserMovement(registry);
         WizardMovement(registry);
         WizardShoot(registry, delta_time);
         CircleMovement(registry, delta_time);
-        KeepInScreen(registry);
+        ResolveArenaCollisions(registry, arena);
+        UpdateArenaCameraFromPlayer(camera, arena, registry);
         BulletHitEnemy(registry);
+        DestroyBulletsOnWalls(registry, arena);
         UpdateInvincibility(registry, delta_time);
         EnemyTouchPlayer(registry);
         EnemyBulletHitPlayer(registry);
@@ -897,28 +1864,42 @@ int main() {
             hud.state.score += 100;
         }
         Destroy(registry);
+        UpdateAnimations(registry, sprites, delta_time);
         SyncHudFromGame(registry, stage, hud);
-        if (registry.view<PlayerComponent>().size() > 0 && !stage.won) {
+        if (IsPlayerAlive(registry) && !stage.won) {
             hud.Update(delta_time);
         }
 
         BeginDrawing();
-        ClearBackground(WHITE);
-        DrawCircles(registry);
-        DrawPowerups(registry);
-        DrawFacing(registry);
-        DrawHealth(registry);
-        DrawStageInfo(stage);
-        hud.Draw(WINDOW_WIDTH, WINDOW_HEIGHT);
-        DrawText("WASD to move, SPACE to shoot", 16, WINDOW_HEIGHT - 32, 20, DARKGRAY);
+        DrawGameScene(registry, sprites, stage, hud, settings, arena, camera);
 
-        if (registry.view<PlayerComponent>().size() == 0) {
-            DrawText("GAME OVER", WINDOW_WIDTH / 2 - 160, WINDOW_HEIGHT / 2 - 30, 60, RED);
+        bool run_ended = !IsPlayerAlive(registry) || stage.won;
+        if (!IsPlayerAlive(registry)) {
+            const char* go_text = "GAME OVER";
+            int gx = (WINDOW_WIDTH - MeasureText(go_text, 60)) / 2;
+            int gy = WINDOW_HEIGHT / 2 - 30;
+            DrawText(go_text, gx + 3, gy + 3, 60, BLACK);
+            DrawText(go_text, gx, gy, 60, RED);
         }
         EndDrawing();
+
+        if (run_ended) {
+            run_end_timer += delta_time;
+            if (run_end_timer >= RUN_END_DELAY) {
+                state = STATE_NAME_ENTRY;
+                run_name.clear();
+                while (GetCharPressed() != 0) {}
+            }
+        }
     }
 
+    UnloadArenaMap(arena);
+    UnloadTexture(top1_icon);
+    UnloadTexture(menu_bg);
+    UnloadSound(ui_click);
+    sprites.UnloadAll();
     hud.Unload();
+    CloseAudioDevice();
     CloseWindow();
     return 0;
 }

@@ -172,11 +172,11 @@ struct PlayerHud {
             int tw = MeasureText(fallbackInitial, 24);
             drawBarText(fallbackInitial, portX + (portSize - tw) / 2, portY + (portSize - 24) / 2, 24, WHITE);
         }
-        DrawRectangleLines(portX, portY, portSize, portSize, DARKGRAY);
+        DrawRectangleLines(portX, portY, portSize, portSize, LIGHTGRAY);
 
         // Hero Name
         const char* heroName = (state.hero == HeroType::SWORDSMAN) ? "KNIGHT" : "ARCHER";
-        DrawText(heroName, 92, 16, 16, BLACK);
+        drawBarText(heroName, 92, 16, 16, WHITE);
 
         // Health Bar
         const int barX = 92;
@@ -222,7 +222,7 @@ struct PlayerHud {
         // 2. Status Effects Row (no outer box, no empty placeholder slots)
         const int statusX = 16;
         const int statusY = 92;
-        DrawText("STATUS:", statusX, statusY + 6, 12, DARKGRAY);
+        drawBarText("STATUS:", statusX, statusY + 6, 12, LIGHTGRAY);
 
         const int maxVisibleEffects = 6;
         const int badgeW = 48;
@@ -232,7 +232,7 @@ struct PlayerHud {
         const int activeCount = std::min(static_cast<int>(state.statusEffects.size()), maxVisibleEffects);
 
         if (activeCount == 0) {
-            DrawText("None", badgesStartX, statusY + 6, 12, GRAY);
+            drawBarText("None", badgesStartX, statusY + 6, 12, LIGHTGRAY);
         } else {
             for (int i = 0; i < activeCount; ++i) {
                 const StatusEffect& eff = state.statusEffects[i];
@@ -262,22 +262,22 @@ struct PlayerHud {
         // 3. Top-Center: Current Wave Tracker & Timer (no box)
         const char* waveText = TextFormat("WAVE %d", state.currentWave);
         int waveW = MeasureText(waveText, 24);
-        DrawText(waveText, (screenWidth - waveW) / 2, 16, 24, BLACK);
+        drawBarText(waveText, (screenWidth - waveW) / 2, 16, 24, WHITE);
 
         int totalSecs = std::max(0, static_cast<int>(state.elapsedSeconds));
         int mins = totalSecs / 60;
         int secs = totalSecs % 60;
         const char* timerText = TextFormat("%02d:%02d", mins, secs);
         int timerW = MeasureText(timerText, 20);
-        DrawText(timerText, (screenWidth - timerW) / 2, 44, 20, DARKGRAY);
+        drawBarText(timerText, (screenWidth - timerW) / 2, 44, 20, LIGHTGRAY);
 
         // 4. Top-Right: Score Tracker (no box)
         const char* scoreLabel = "SCORE";
         int scoreLabelW = MeasureText(scoreLabel, 14);
-        DrawText(scoreLabel, screenWidth - 16 - scoreLabelW, 16, 14, DARKGRAY);
+        drawBarText(scoreLabel, screenWidth - 16 - scoreLabelW, 16, 14, LIGHTGRAY);
 
         const char* scoreText = TextFormat("%06d", std::max(0, state.score));
         int scoreW = MeasureText(scoreText, 26);
-        DrawText(scoreText, screenWidth - 16 - scoreW, 34, 26, BLACK);
+        drawBarText(scoreText, screenWidth - 16 - scoreW, 34, 26, WHITE);
     }
 };

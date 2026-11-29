@@ -191,9 +191,9 @@ struct SpriteAssetBank {
         };
 
         const std::array<ProjectileDef, static_cast<size_t>(ProjectileId::COUNT)> projectileDefs = {{
-            { ProjectileId::NORMAL_ARROW,        "Projectile/Normal.png",                                                             32,  32,  0, 0, 0, 0, 12.0f, false },
-            { ProjectileId::BOUNCE_ARROW,        "Projectile/Bounce.png",                                                             32,  32,  0, 0, 0, 0, 12.0f, false },
-            { ProjectileId::PIERCING_ARROW,      "Projectile/Piercing.png",                                                           32,  32,  0, 0, 0, 0, 12.0f, false },
+            { ProjectileId::NORMAL_ARROW,        "Projectile/Normal_arrow.png",                                                       32,  32,  0, 0, 0, 0, 12.0f, false },
+            { ProjectileId::BOUNCE_ARROW,        "Projectile/Bounce_arrow.png",                                                       32,  32,  0, 0, 0, 0, 12.0f, false },
+            { ProjectileId::PIERCING_ARROW,      "Projectile/Piercing_arrow.png",                                                     32,  32,  0, 0, 0, 0, 12.0f, false },
             { ProjectileId::FIRE_MAGIC,          "Projectile/Fire_magic.png",                                                         100, 100, 0, 3, 4, 6, 12.0f, true },
             { ProjectileId::ICE_MAGIC,           "Projectile/Ice_magic.png",                                                          100, 100, 0, 5, 6, 9, 12.0f, true },
             { ProjectileId::ARCHER_ARROW,        "Main Characters/Playable Character 2/Archer/Arrow(projectile)/Arrow02(32x32).png",  32,  32,  0, 0, 0, 0, 12.0f, false },
