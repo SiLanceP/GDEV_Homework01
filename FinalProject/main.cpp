@@ -47,6 +47,8 @@ const float SPEED_BOOST_MULTIPLIER = 1.6f;
 const float SPEED_BOOST_TIME = 5.0f;
 const float POWERUP_RADIUS = 20.0f;
 const float POWERUP_LIFETIME = 20.0f;
+const float MELEE_RANGE = 40.0f; //range of melee attacks
+const float MELEE_RADIUS = 35.0f; //hit circle
 
 //g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
 
@@ -61,6 +63,9 @@ struct ClassStats {
     int armor;
     int damage;             //damage of each bullet
     int projectiles;        //bullets fired per shot
+    float hp_bonus; //knight passive
+    float speed_bonus; // movespeed for archer passive
+    float attack_cooldown; //to prevent animation looping when spamming the attack button
     Color color;
 };
 
@@ -134,6 +139,9 @@ struct PlayerComponent {
     int damage;
     int projectile_count;
     float speed_boost_timer;
+    PlayClass player_class;
+    float attack_cooldown_timer;
+    bool just_attacked = false; //for attack animations
 };
 
 struct HealthComponent {
@@ -184,13 +192,15 @@ entt::entity SpawnAsteroid(entt::registry& registry, Vector2 position) {
 entt::entity SpawnPlayer(entt::registry& registry, Vector2 position, PlayerClass player_class) {
     const ClassStats& stats = CLASS_STATS[player_class];   // ADDED
     entt::entity e = registry.create();
+    int max_hp = (int)ceilf(stats.hp * (1.0f + stats.hp_bonus)); // Apply HP bonus for Knight
+    float speed = PLAYER_SPEED * (1.0f + stats.speed_bonus); // Apply speed bonus for Archer
 
     registry.emplace<TransformComponent>(e, position);
     registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
     registry.emplace<CircleComponent>(e, PLAYER_RADIUS);
     registry.emplace<ColorComponent>(e, stats.color);
-    registry.emplace<PlayerComponent>(e, PLAYER_SPEED, Vector2{ 1.0f, 0.0f }, 0.0f, 0.0f, stats.damage, stats.projectiles, 0.0f);
-    registry.emplace<HealthComponent>(e, stats.hp);
+    registry.emplace<PlayerComponent>(e, speed, Vector2{ 1.0f, 0.0f }, 0.0f, 0.0f, stats.damage, stats.projectiles, 0.0f);
+    registry.emplace<HealthComponent>(e, max_hp);
     return e;
 }
 
@@ -372,6 +382,7 @@ void PlayerShoot(entt::registry& registry, float delta_time) {
     auto view = registry.view<PlayerComponent>();
     for (auto e : view) {
         PlayerComponent& p = registry.get<PlayerComponent>(e);
+        if (p.player_class != ARCHER) continue; // Only allow shooting for Archer class
         Vector2 pos = registry.get<TransformComponent>(e).position;
 
         p.shoot_timer -= delta_time;
@@ -383,9 +394,19 @@ void PlayerShoot(entt::registry& registry, float delta_time) {
                 Vector2 start = Vector2Add(pos, Vector2Scale(direction, PLAYER_RADIUS + BULLET_RADIUS));
                 SpawnBullet(registry, start, direction, p.damage);
             }
-            p.shoot_timer = SHOOT_COOLDOWN;
+            p.shoot_timer = p.attack_cooldown;
+            p.just_attacked = true; // Set just_attacked to true when shooting
         }
     }
+}
+
+//Melee attack for Knight class
+Vector2 GetMeleeCenter(Vector2 player_pos, Vector2 facing) {
+    return Vector2Add(player_pos, Vector2Scale(facing, MELEE_RANGE));
+}
+
+void PlayerMelee(entt::registry& registry, float delta_time) {
+    
 }
 
 void CircleMovement(entt::registry& registry, float delta_time) {
@@ -838,7 +859,7 @@ int main() {
             if (choice != -1) {
                 SpawnPlayer(registry, Vector2{ WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f }, (PlayerClass)choice);
                 StartStage(registry, stage);
-                hud.state.maxHp = static_cast<float>(CLASS_STATS[choice].hp);
+                hud.state.maxHp = (float)registry.get<HealthComponent>(player).hp;
                 hud.state.hp = hud.state.maxHp;
                 hud.state.maxArmor = static_cast<float>(CLASS_STATS[choice].armor);
                 hud.state.armor = hud.state.maxArmor;
