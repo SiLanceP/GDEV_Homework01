@@ -50,22 +50,24 @@ const float POWERUP_LIFETIME = 20.0f;
 
 //g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
 
-enum PlayerClass { KNIGHT, MAGE, COWBOY };
+enum PlayerClass { KNIGHT = 0, ARCHER = 1};
 
 struct ClassStats {
     const char* name;
-    const char* perk;       //text shown on the class select screen
+    const char* desc1;
+    const char* desc2;
+    const char* passive;
     int hp;
+    int armor;
     int damage;             //damage of each bullet
     int projectiles;        //bullets fired per shot
     Color color;
 };
 
 const ClassStats CLASS_STATS[3] = {
-    //  name      perk                  hp  damage  projectiles  color
-    { "Knight", "Extra HP",             8,  1,      1,           DARKBLUE },
-    { "Mage",   "Extra damage",         5,  2,      1,           SKYBLUE },
-    { "Cowboy", "Extra projectiles",    5,  1,      3,           BROWN },
+    //  name      desc1                 desc2                              passive             hp  armor  damage  projectiles  color
+    { "Knight", "Melee Attacks",        "High Armor and HP",               "HP +10%",          8,  8,     1,      1,           DARKBLUE },
+    { "Archer",   "Ranged Attacks",     "Fast and Attacks from range",     "Character SPD +5%", 5,  3,     1,      1,           SKYBLUE },
 };
 
 enum GameState { STATE_CLASS_SELECT, STATE_PLAYING };
@@ -415,36 +417,53 @@ void DrawCircles(entt::registry& registry) {
 
 int ClassSelectInput() {
     if (IsKeyPressed(KEY_ONE)) return KNIGHT;
-    if (IsKeyPressed(KEY_TWO)) return MAGE;
-    if (IsKeyPressed(KEY_THREE)) return COWBOY;
+    if (IsKeyPressed(KEY_TWO)) return ARCHER;
     return -1;
 }
 
-void DrawClassSelect() {
+void DrawClassSelect(const PlayerHud& hud) {
     const char* title = "CHOOSE YOUR CLASS";
-    DrawText(title, (WINDOW_WIDTH - MeasureText(title, 50)) / 2, 80, 50, BLACK);
+    DrawText(title, (WINDOW_WIDTH - MeasureText(title, 48)) / 2, 70, 48, BLACK);
 
-    const int card_width = 300;
-    const int card_height = 320;
-    const int gap = 40;
-    int start_x = (WINDOW_WIDTH - (3 * card_width + 2 * gap)) / 2;
-    int y = 200;
+    const int card_width = 400;
+    const int card_height = 380;
+    const int gap = 60;
+    int start_x = (WINDOW_WIDTH - (2 * card_width + gap)) / 2;
+    int y = 170;
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         const ClassStats& c = CLASS_STATS[i];
         int x = start_x + i * (card_width + gap);
 
         DrawRectangleLines(x, y, card_width, card_height, BLACK);
-        DrawCircle(x + card_width / 2, y + 70, PLAYER_RADIUS * 2, c.color);
-        DrawText(TextFormat("[%d] %s", i + 1, c.name), x + 20, y + 140, 30, BLACK);
-        DrawText(c.perk, x + 20, y + 180, 20, DARKGRAY);
-        DrawText(TextFormat("HP: %d", c.hp), x + 20, y + 225, 20, BLACK);
-        DrawText(TextFormat("Damage: %d", c.damage), x + 20, y + 255, 20, BLACK);
-        DrawText(TextFormat("Projectiles: %d", c.projectiles), x + 20, y + 285, 20, BLACK);
+
+        const Texture2D& tex = (i == KNIGHT) ? hud.swordsmanIdleTex : hud.archerIdleTex;
+        if (tex.id != 0 && tex.width >= 100) {
+            int frameCount = tex.width / 100;
+            if (frameCount < 1) frameCount = 1;
+            int frame = static_cast<int>(GetTime() * 6.0f) % frameCount;
+            Rectangle src = (i == KNIGHT) ? Rectangle{frame * 100.0f + 39.0f, 34.0f, 28.0f, 28.0f} : Rectangle{frame * 100.0f + 37.0f, 34.0f, 26.0f, 26.0f};
+            Rectangle dst{ x + (card_width - 96.0f) / 2.0f, y + 24.0f, 96.0f, 96.0f};
+            DrawTexturePro(tex, src, dst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+        } else {
+            DrawCircle(x + card_width / 2, y + 72, PLAYER_RADIUS * 2, c.color);
+        }
+        
+        const char* header = TextFormat("[%d] %s", i + 1, c.name);
+        DrawText(header, x + (card_width - MeasureText(header, 30)) / 2, y + 134, 30, BLACK);
+        DrawLine(x + 24, y + 174, x + card_width - 24, y + 174, BLACK);
+        DrawText(TextFormat("HP: %d", c.hp), x + 28, y + 190, 22, RED);
+        DrawText(TextFormat("Armor: %d", c.armor), x + 170, y + 190, 22, GRAY);
+
+        DrawText(c.desc1, x + 28, y + 232, 19, DARKGRAY);
+        if (c.desc2[0] != '\0') {
+            DrawText(c.desc2, x + 28, y + 258, 19, DARKGRAY);
+        }
+        DrawText(c.passive, x + 28, y + 318, 20, DARKGRAY);
     }
 
-    const char* hint = "Press 1, 2 or 3";
-    DrawText(hint, (WINDOW_WIDTH - MeasureText(hint, 24)) / 2, 580, 24, DARKGRAY);
+    const char* hint = "Press 1 for KNIGHT or 2 for ARCHER";
+    DrawText(hint, (WINDOW_WIDTH - MeasureText(hint, 22)) / 2, 590, 22, DARKGRAY);
 }
 
 void DrawFacing(entt::registry& registry) {
@@ -821,17 +840,19 @@ int main() {
                 StartStage(registry, stage);
                 hud.state.maxHp = static_cast<float>(CLASS_STATS[choice].hp);
                 hud.state.hp = hud.state.maxHp;
+                hud.state.maxArmor = static_cast<float>(CLASS_STATS[choice].armor);
+                hud.state.armor = hud.state.maxArmor;
                 hud.state.score = 0;
                 hud.state.elapsedSeconds = 0.0f;
                 hud.state.currentWave = stage.number;
-                hud.state.hero = (choice == COWBOY) ? HeroType::ARCHER : HeroType::SWORDSMAN;
+                hud.state.hero = (choice == ARCHER) ? HeroType::ARCHER : HeroType::SWORDSMAN;
                 hud.ClearStatusEffects();
                 state = STATE_PLAYING;
             }
 
             BeginDrawing();
             ClearBackground(WHITE);
-            DrawClassSelect();
+            DrawClassSelect(hud);
             EndDrawing();
             continue;
         }

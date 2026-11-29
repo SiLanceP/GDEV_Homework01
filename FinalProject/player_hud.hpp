@@ -175,7 +175,7 @@ struct PlayerHud {
         DrawRectangleLines(portX, portY, portSize, portSize, DARKGRAY);
 
         // Hero Name
-        const char* heroName = (state.hero == HeroType::SWORDSMAN) ? "SWORDSMAN" : "ARCHER";
+        const char* heroName = (state.hero == HeroType::SWORDSMAN) ? "KNIGHT" : "ARCHER";
         DrawText(heroName, 92, 16, 16, BLACK);
 
         // Health Bar
