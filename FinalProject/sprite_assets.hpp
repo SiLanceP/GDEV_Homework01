@@ -7,8 +7,7 @@
 
 enum class CharacterId : size_t {
     SWORDSMAN = 0,
-    WIZARD,
-    ARMORED_AXEMAN,
+    ARCHER,
     ORC,
     SKELETON,
     SLIME,
@@ -70,8 +69,7 @@ enum class ProjectileId : size_t {
     PIERCING_ARROW,
     FIRE_MAGIC,
     ICE_MAGIC,
-    WIZARD_EFFECT01,
-    WIZARD_EFFECT02,
+    ARCHER_ARROW,
     NECRO_ATTACK_EFFECT,
     NECRO_SUMMON_EFFECT,
     SKELETON_ARROW,
@@ -107,8 +105,7 @@ struct SpriteAssetBank {
 
         const std::array<CharacterDef, static_cast<size_t>(CharacterId::COUNT)> characterDefs = {{
             { CharacterId::SWORDSMAN,       "Main Characters/Playable Character 1/Swordsman",      "Swordsman" },
-            { CharacterId::WIZARD,          "Main Characters/Playable Character 2/Wizard",         "Wizard" },
-            { CharacterId::ARMORED_AXEMAN,  "Main Characters/Playable Character 3/Armored Axeman", "Armored Axeman" },
+            { CharacterId::ARCHER,          "Main Characters/Playable Character 2/Archer",         "Archer" },
             { CharacterId::ORC,             "Main Characters/Melee Enemy/Normal/Orc",              "Orc" },
             { CharacterId::SKELETON,        "Main Characters/Melee Enemy/Normal/Skeleton",         "Skeleton" },
             { CharacterId::SLIME,           "Main Characters/Melee Enemy/Normal/Slime",            "Slime" },
@@ -199,8 +196,7 @@ struct SpriteAssetBank {
             { ProjectileId::PIERCING_ARROW,      "Projectile/Piercing.png",                                                           32,  32,  0, 0, 0, 0, 12.0f, false },
             { ProjectileId::FIRE_MAGIC,          "Projectile/Fire_magic.png",                                                         100, 100, 0, 3, 4, 6, 12.0f, true },
             { ProjectileId::ICE_MAGIC,           "Projectile/Ice_magic.png",                                                          100, 100, 0, 5, 6, 9, 12.0f, true },
-            { ProjectileId::WIZARD_EFFECT01,     "Main Characters/Playable Character 2/Wizard/Magic(projectile)/Wizard_Attack01_Effect.png",     100, 100, 0, 5, 6, 9, 12.0f, true },
-            { ProjectileId::WIZARD_EFFECT02,     "Main Characters/Playable Character 2/Wizard/Magic(projectile)/Wizard_Attack02_Effect.png",     100, 100, 0, 3, 4, 6, 12.0f, true },
+            { ProjectileId::ARCHER_ARROW,        "Main Characters/Playable Character 2/Archer/Arrow(projectile)/Arrow02(32x32).png",  32,  32,  0, 0, 0, 0, 12.0f, false },
             { ProjectileId::NECRO_ATTACK_EFFECT, "Main Characters/Range Enemy/Necromancer/Magic(projectile)/Necromancer_Attack02_Effect.png",    100, 100, 0, 5, 5, 5, 12.0f, true },
             { ProjectileId::NECRO_SUMMON_EFFECT, "Main Characters/Range Enemy/Necromancer/Magic(projectile)/Necromancer_Summon_Effect.png",    100, 100, 0, 6, 6, 6, 12.0f, true },
             { ProjectileId::SKELETON_ARROW,      "Main Characters/Range Enemy/Skeleton Archer/Arrow(projectile)/Arrow03(32x32).png",  32,  32,  0, 0, 0, 0, 12.0f, false }

@@ -16,8 +16,7 @@ constexpr float DEFAULT_HITBOX_RADIUS = 20.0f;
 const char* GetCharacterRole(CharacterId id) {
     switch (id) {
         case CharacterId::SWORDSMAN:       return "Playable 1";
-        case CharacterId::WIZARD:          return "Playable 2";
-        case CharacterId::ARMORED_AXEMAN:  return "Playable 3";
+        case CharacterId::ARCHER:          return "Playable 2";
         case CharacterId::ORC:
         case CharacterId::SKELETON:
         case CharacterId::SLIME:           return "Melee Normal";
@@ -48,6 +47,10 @@ const char* GetAnimStateName(AnimState state) {
         case AnimState::DEATH:    return "Death";
         default:                  return "Unknown";
     }
+}
+
+bool IsAttackState(AnimState s) {
+    return s == AnimState::ATTACK01 || s == AnimState::ATTACK02 || s == AnimState::ATTACK03;
 }
 
 void DrawSubtleGrid(int step) {
@@ -141,12 +144,11 @@ void RenderPlayableAndScalesScene(const SpriteAssetBank& bank) {
         DrawCenteredText(colHeaders[c], colX[c], 48, 15, Color{ 170, 205, 255, 255 });
     }
 
-    const std::array<CharacterId, 3> playableIds = {
+    const std::array<CharacterId, 2> playableIds = {
         CharacterId::SWORDSMAN,
-        CharacterId::WIZARD,
-        CharacterId::ARMORED_AXEMAN
+        CharacterId::ARCHER
     };
-    const std::array<int, 3> rowY = { 118, 218, 318 };
+    const std::array<int, 2> rowY = { 145, 285 };
 
     for (size_t r = 0; r < playableIds.size(); ++r) {
         const CharacterAnimSet& set = bank.GetCharacter(playableIds[r]);
@@ -221,8 +223,13 @@ void RenderRosterScene(const SpriteAssetBank& bank, bool animate, float elapsedS
 
     DrawRectangle(0, 0, SCREEN_W, 48, Color{ 18, 21, 27, 240 });
     DrawLine(0, 48, SCREEN_W, 48, Color{ 70, 80, 98, 255 });
-    DrawText("All 15 Organized Characters - Idle & Mid-Attack01 (@ 2.6x Scale)", 22, 13, 21, RAYWHITE);
-    DrawText("SpriteAssetBank::LoadAll() = OK (15/15 Characters, 10/10 Projectiles)", 750, 16, 15, Color{ 120, 235, 155, 255 });
+    DrawText(TextFormat("All %d Organized Characters - Idle & Mid-Attack01 (@ 2.6x Scale)",
+                        static_cast<int>(CharacterId::COUNT)),
+             22, 13, 21, RAYWHITE);
+    DrawText(TextFormat("SpriteAssetBank::LoadAll() = OK (%d/%d Characters, %d/%d Projectiles)",
+                        static_cast<int>(CharacterId::COUNT), static_cast<int>(CharacterId::COUNT),
+                        static_cast<int>(ProjectileId::COUNT), static_cast<int>(ProjectileId::COUNT)),
+             730, 16, 15, Color{ 120, 235, 155, 255 });
 
     constexpr int cols = 5;
     constexpr int cardW = 236;
@@ -348,6 +355,8 @@ int main(int argc, char* argv[]) {
     int currentFrame = 0;
     float animTimer = 0.0f;
     bool animFinished = false;
+    bool attackQueued = false;
+    AnimState queuedAttack = AnimState::ATTACK01;
     float elapsedSec = 0.0f;
 
     auto setAnimState = [&](AnimState nextState) {
@@ -360,13 +369,29 @@ int main(int argc, char* argv[]) {
     };
 
     auto triggerOneShot = [&](AnimState oneShot) {
-        const CharacterAnimSet& set = bank.GetCharacter(static_cast<CharacterId>(charIndex));
-        if (set.Has(oneShot)) {
-            state = oneShot;
-            currentFrame = 0;
-            animTimer = 0.0f;
-            animFinished = false;
+        if (state == AnimState::DEATH) {
+            return;
         }
+
+        const CharacterAnimSet& set = bank.GetCharacter(static_cast<CharacterId>(charIndex));
+        if (!set.Has(oneShot)) {
+            return;
+        }
+
+        if (IsAttackState(oneShot) && IsAttackState(state) && !animFinished) {
+            attackQueued = true;
+            queuedAttack = oneShot;
+            return;
+        }
+
+        if (!IsAttackState(oneShot)) {
+            attackQueued = false;
+        }
+
+        state = oneShot;
+        currentFrame = 0;
+        animTimer = 0.0f;
+        animFinished = false;
     };
 
     while (!WindowShouldClose()) {
@@ -390,6 +415,7 @@ int main(int argc, char* argv[]) {
                 currentFrame = 0;
                 animTimer = 0.0f;
                 animFinished = false;
+                attackQueued = false;
             }
             if (IsKeyPressed(KEY_E)) {
                 charIndex = (charIndex + 1) % static_cast<size_t>(CharacterId::COUNT);
@@ -397,6 +423,7 @@ int main(int argc, char* argv[]) {
                 currentFrame = 0;
                 animTimer = 0.0f;
                 animFinished = false;
+                attackQueued = false;
             }
 
             if (IsKeyDown(KEY_UP))   scale = Clamp(scale + 1.5f * dt, 1.5f, 5.0f);
@@ -409,7 +436,10 @@ int main(int argc, char* argv[]) {
             if (IsKeyPressed(KEY_FIVE))  triggerOneShot(AnimState::SUMMON);
             if (IsKeyPressed(KEY_H))     triggerOneShot(AnimState::HURT);
             if (IsKeyPressed(KEY_X))     triggerOneShot(AnimState::DEATH);
-            if (IsKeyPressed(KEY_R))     setAnimState(AnimState::IDLE);
+            if (IsKeyPressed(KEY_R)) {
+                attackQueued = false;
+                setAnimState(AnimState::IDLE);
+            }
 
             Vector2 dir{ 0.0f, 0.0f };
             if (IsKeyDown(KEY_W)) dir.y -= 1.0f;
@@ -428,17 +458,6 @@ int main(int argc, char* argv[]) {
             }
 
             const CharacterAnimSet& set = bank.GetCharacter(static_cast<CharacterId>(charIndex));
-            const AnimStrip& activeStrip = set.Get(state);
-            bool inOneShot = !activeStrip.loop;
-
-            if (inOneShot) {
-                if (animFinished && state != AnimState::DEATH) {
-                    setAnimState(moving ? AnimState::WALK : AnimState::IDLE);
-                }
-            } else {
-                setAnimState(moving ? AnimState::WALK : AnimState::IDLE);
-            }
-
             const AnimStrip& strip = set.Get(state);
             if (strip.loaded && strip.frameCount > 0 && strip.fps > 0.0f) {
                 animTimer += dt;
@@ -453,6 +472,35 @@ int main(int argc, char* argv[]) {
                         animFinished = true;
                     }
                 }
+            }
+
+            const AnimStrip& activeStrip = set.Get(state);
+            bool inOneShot = !activeStrip.loop;
+
+            if (inOneShot) {
+                if (animFinished && state != AnimState::DEATH) {
+                    if (attackQueued && set.Has(queuedAttack)) {
+                        attackQueued = false;
+                        state = queuedAttack;
+                        currentFrame = 0;
+                        animTimer = 0.0f;
+                        animFinished = false;
+                    } else if (IsAttackState(state) && IsMouseButtonDown(MOUSE_BUTTON_LEFT) && set.Has(AnimState::ATTACK01)) {
+                        state = AnimState::ATTACK01;
+                        currentFrame = 0;
+                        animTimer = 0.0f;
+                        animFinished = false;
+                    } else if (IsAttackState(state) && IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && set.Has(AnimState::ATTACK02)) {
+                        state = AnimState::ATTACK02;
+                        currentFrame = 0;
+                        animTimer = 0.0f;
+                        animFinished = false;
+                    } else {
+                        setAnimState(moving ? AnimState::WALK : AnimState::IDLE);
+                    }
+                }
+            } else {
+                setAnimState(moving ? AnimState::WALK : AnimState::IDLE);
             }
         }
 
@@ -472,14 +520,16 @@ int main(int argc, char* argv[]) {
 
             Color hudText = darkBg ? RAYWHITE : BLACK;
             Color subText = darkBg ? Color{ 175, 200, 235, 255 } : DARKGRAY;
-            DrawText(TextFormat("%s (%s)  |  State: %s (%d/%d)  |  Scale: %.1fx  |  Bank: %s",
+            DrawText(TextFormat("%s (%s)  |  State: %s (%d/%d)  |  Scale: %.1fx  |  Bank: %s%s",
                                 set.name, GetCharacterRole(static_cast<CharacterId>(charIndex)),
                                 GetAnimStateName(state), currentFrame + 1, strip.frameCount,
-                                scale, loadedAll ? "OK" : "PARTIAL"),
+                                scale, loadedAll ? "OK" : "PARTIAL",
+                                attackQueued ? TextFormat("  |  Queued: %s", GetAnimStateName(queuedAttack)) : ""),
                      16, 14, 20, hudText);
             DrawText("WASD: Move | LMB/1: Atk1 | RMB/2: Atk2 | 3: Atk3 | 4: Block | 5: Summon | H: Hurt | X: Death | R: Reset",
                      16, 42, 15, subText);
-            DrawText("Q/E: Switch Character (15) | Up/Down: Scale | F1: Hitbox/Frame | B: Background | TAB: All Roster",
+            DrawText(TextFormat("Q/E: Switch Character (%d) | Up/Down: Scale | F1: Hitbox/Frame | B: Background | TAB: All Roster",
+                                static_cast<int>(CharacterId::COUNT)),
                      16, 62, 15, subText);
         }
         EndDrawing();
