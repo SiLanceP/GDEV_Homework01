@@ -3,6 +3,8 @@
 #include <vector>
 #include <utility>
 #include "entt.hpp"
+#include "player_hud.hpp"
+#include "sprite_assets.hpp"
 
 const int WINDOW_WIDTH = 1280;
 const int WINDOW_HEIGHT = 720;
@@ -781,6 +783,12 @@ int main() {
     StageState stage;
 
 
+    PlayerHud hud;
+    hud.Init("Game Assets");
+    // Sample status effects to preview buff/debuff indicators (remove once gameplay effects are wired)
+    hud.AddStatusEffect("speed_buff", "SPD+", StatusKind::BUFF, 25.0f, Color{ 72, 215, 130, 255 });
+    hud.AddStatusEffect("poison_debuff", "PSN", StatusKind::DEBUFF, 18.0f, Color{ 232, 78, 108, 255 });
+
     while (!WindowShouldClose()) {
         float delta_time = GetFrameTime();
 
@@ -814,6 +822,7 @@ int main() {
         PickupPowerups(registry);   // ADDED
         SelfDestruct(registry, delta_time);
         Destroy(registry);
+        hud.Update(delta_time);
 
         BeginDrawing();
         ClearBackground(WHITE);
@@ -831,6 +840,7 @@ int main() {
         EndDrawing();
     }
 
+    hud.Unload();
     CloseWindow();
     return 0;
 }
