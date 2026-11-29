@@ -537,9 +537,8 @@ void UpdateStage(entt::registry& registry, StageState& stage, float delta_time) 
 
 void DrawStageInfo(const StageState& stage) {
     if (stage.number == BOSS_STAGE) {
-        DrawText("BOSS STAGE", 10, 35, 24, MAROON);
-    } else {
-        DrawText(TextFormat("Stage %d / %d", stage.number, BOSS_STAGE - 1), 10, 35, 24, BLACK);
+        const char* bossText = "BOSS STAGE";
+        DrawText(bossText, (WINDOW_WIDTH - MeasureText(bossText, 20)) / 2, 68, 20, MAROON);
     }
 
     if (stage.break_timer > 0.0f) {
@@ -774,6 +773,32 @@ void SelfDestruct(entt::registry& registry, float delta_time) {
     }
 }
 
+void SyncHudFromGame(entt::registry& registry, const StageState& stage, PlayerHud& hud) {
+    hud.state.currentWave = stage.number;
+
+    auto players = registry.view<PlayerComponent, HealthComponent>();
+    if (players.begin() != players.end()) {
+        auto p = *players.begin();
+        hud.state.hp = static_cast<float>(registry.get<HealthComponent>(p).hp);
+
+        float boost = registry.get<PlayerComponent>(p).speed_boost_timer;
+        if (boost > 0.0f) {
+            hud.AddStatusEffect("speed_buff", "SPD+", StatusKind::BUFF, SPEED_BOOST_TIME, Color{ 72, 215, 130, 255 });
+            for (auto& eff : hud.state.statusEffects) {
+                if (eff.id == "speed_buff") {
+                    eff.timeLeft = boost;
+                    break;
+                }
+            }
+        } else {
+            hud.RemoveStatusEffect("speed_buff");
+        }
+    } else {
+        hud.state.hp = 0.0f;
+        hud.RemoveStatusEffect("speed_buff");
+    }
+}
+
 int main() {
     InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Roguelike");
     SetTargetFPS(FPS);
@@ -785,9 +810,6 @@ int main() {
 
     PlayerHud hud;
     hud.Init("Game Assets");
-    // Sample status effects to preview buff/debuff indicators (remove once gameplay effects are wired)
-    hud.AddStatusEffect("speed_buff", "SPD+", StatusKind::BUFF, 25.0f, Color{ 72, 215, 130, 255 });
-    hud.AddStatusEffect("poison_debuff", "PSN", StatusKind::DEBUFF, 18.0f, Color{ 232, 78, 108, 255 });
 
     while (!WindowShouldClose()) {
         float delta_time = GetFrameTime();
@@ -797,6 +819,13 @@ int main() {
             if (choice != -1) {
                 SpawnPlayer(registry, Vector2{ WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f }, (PlayerClass)choice);
                 StartStage(registry, stage);
+                hud.state.maxHp = static_cast<float>(CLASS_STATS[choice].hp);
+                hud.state.hp = hud.state.maxHp;
+                hud.state.score = 0;
+                hud.state.elapsedSeconds = 0.0f;
+                hud.state.currentWave = stage.number;
+                hud.state.hero = (choice == COWBOY) ? HeroType::ARCHER : HeroType::SWORDSMAN;
+                hud.ClearStatusEffects();
                 state = STATE_PLAYING;
             }
 
@@ -821,8 +850,15 @@ int main() {
         EnemyBulletHitPlayer(registry);
         PickupPowerups(registry);   // ADDED
         SelfDestruct(registry, delta_time);
+        for (auto e : registry.view<DestroyComponent, EnemyComponent>()) {
+            (void)e;
+            hud.state.score += 100;
+        }
         Destroy(registry);
-        hud.Update(delta_time);
+        SyncHudFromGame(registry, stage, hud);
+        if (registry.view<PlayerComponent>().size() > 0 && !stage.won) {
+            hud.Update(delta_time);
+        }
 
         BeginDrawing();
         ClearBackground(WHITE);
@@ -831,8 +867,8 @@ int main() {
         DrawFacing(registry);
         DrawHealth(registry);
         DrawStageInfo(stage);
-        DrawPowerupInfo(registry);
-        DrawText("WASD to move, SPACE to shoot", 10, 10, 20, BLACK);
+        hud.Draw(WINDOW_WIDTH, WINDOW_HEIGHT);
+        DrawText("WASD to move, SPACE to shoot", 16, WINDOW_HEIGHT - 32, 20, DARKGRAY);
 
         if (registry.view<PlayerComponent>().size() == 0) {
             DrawText("GAME OVER", WINDOW_WIDTH / 2 - 160, WINDOW_HEIGHT / 2 - 30, 60, RED);
