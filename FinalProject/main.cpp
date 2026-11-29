@@ -1,16 +1,96 @@
 #include <raylib.h>
 #include <raymath.h>
 #include <vector>
+#include <utility>
 #include "entt.hpp"
 
 const int WINDOW_WIDTH = 1280;
 const int WINDOW_HEIGHT = 720;
 const float FPS = 60;
-const float max_speed = 400.0f;
 const float PLAYER_SPEED = 300.0f;
 const float PLAYER_RADIUS = 20.0f;
+const float CHASER_SPEED = 120.0f;
+const float CHASER_RADIUS = 18.0f;
+const int CHASER_HP = 3;
+const float INVINCIBLE_TIME = 1.0f;
+const float SHOOT_COOLDOWN = 0.25f; 
+const float BULLET_SPEED = 500.0f;
+const float BULLET_RADIUS = 6.0f;
+const float BULLET_LIFETIME = 1.5f;
+const float SPREAD_ANGLE = 0.2f;
+const float SPLITTER_SPEED = 90.0f;
+const float SPLITTER_RADIUS = 30.0f;
+const int SPLITTER_HP = 3;
+const int SPLITTER_PIECES = 3;
+const float MINI_SPEED = 150.0f;
+const float MINI_RADIUS = 12.0f;
+const int MINI_HP = 1;
+const float WIZARD_SPEED = 90.0f;
+const float WIZARD_RADIUS = 20.0f;
+const int WIZARD_HP = 2;
+const float WIZARD_KEEP_DISTANCE = 350.0f;
+const float WIZARD_DISTANCE_MARGIN = 50.0f;
+const float WIZARD_SHOOT_COOLDOWN = 2.0f;
+const float WIZARD_BULLET_SPEED = 250.0f;
+const float WIZARD_BULLET_RADIUS = 8.0f;
+const float WIZARD_BULLET_LIFETIME = 4.0f;
+const int WIZARD_BULLET_DAMAGE = 1;
+const float BOSS_SPEED = 80.0f;
+const float BOSS_RADIUS = 70.0f;
+const int BOSS_HP = 40;
+const int BOSS_STAGE = 6;
+const float STAGE_SPAWN_INTERVAL = 1.5f;
+const float STAGE_BREAK_TIME = 3.0f;
+const float SPEED_BOOST_MULTIPLIER = 1.6f;
+const float SPEED_BOOST_TIME = 5.0f;
+const float POWERUP_RADIUS = 20.0f;
+const float POWERUP_LIFETIME = 20.0f;
 
 //g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
+
+enum PlayerClass { KNIGHT, MAGE, COWBOY };
+
+struct ClassStats {
+    const char* name;
+    const char* perk;       //text shown on the class select screen
+    int hp;
+    int damage;             //damage of each bullet
+    int projectiles;        //bullets fired per shot
+    Color color;
+};
+
+const ClassStats CLASS_STATS[3] = {
+    //  name      perk                  hp  damage  projectiles  color
+    { "Knight", "Extra HP",             8,  1,      1,           DARKBLUE },
+    { "Mage",   "Extra damage",         5,  2,      1,           SKYBLUE },
+    { "Cowboy", "Extra projectiles",    5,  1,      3,           BROWN },
+};
+
+enum GameState { STATE_CLASS_SELECT, STATE_PLAYING };
+
+enum EnemyType { ENEMY_CHASER, ENEMY_SPLITTER, ENEMY_WIZARD };
+
+struct StageInfo {
+    int chasers;
+    int splitters;
+    int wizards;
+};
+
+const StageInfo STAGES[5] = {
+    { 4,       0,         0 },
+    { 6,       1,         0 },
+    { 6,       2,         1 },
+    { 8,       3,         2 },
+    { 10,      4,         3 },
+};
+
+struct StageState {
+    int number = 1;
+    std::vector<int> spawn_queue;
+    float spawn_timer = 0.0f;
+    float break_timer = 0.0f;
+    bool won = false;
+};
 
 struct TransformComponent {
     Vector2 position;
@@ -28,16 +108,14 @@ struct ColorComponent {
     Color color;
 };
 
-//for CHASER enemy thats gonna chase the player instead of mouse
-struct MouseAttractorComponent {
-    float force;
+struct ChaserComponent {
+    float speed;
 };
 
 struct SelfDestructComponent {
     float time_left;
 };
 
-//for SPLITTER enemy and exploding sticky bullets
 struct SplitOnDestroyComponent {
     int count;
 };
@@ -46,7 +124,33 @@ struct DestroyComponent {};
 
 struct PlayerComponent {
     float speed;
+    Vector2 facing;
+    float shoot_timer;
+    float invincible_timer;
+    int damage;
+    int projectile_count;
+    float speed_boost_timer;
 };
+
+struct HealthComponent {
+    int hp;
+};
+
+struct EnemyComponent {};
+
+struct BulletComponent {
+    int damage;
+};
+
+struct WizardComponent {
+    float shoot_timer;
+};
+
+struct EnemyBulletComponent {
+    int damage;
+};
+
+struct SpeedPowerupComponent {};
 
 //RandomFloat helper
 float RandomFloat(float min, float max) {
@@ -73,19 +177,167 @@ entt::entity SpawnAsteroid(entt::registry& registry, Vector2 position) {
 }
 */
 
-entt::entity SpawnPlayer(entt::registry& registry, Vector2 position) {
+entt::entity SpawnPlayer(entt::registry& registry, Vector2 position, PlayerClass player_class) {
+    const ClassStats& stats = CLASS_STATS[player_class];   // ADDED
     entt::entity e = registry.create();
 
     registry.emplace<TransformComponent>(e, position);
     registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
     registry.emplace<CircleComponent>(e, PLAYER_RADIUS);
-    registry.emplace<ColorComponent>(e, BLUE);
-    registry.emplace<PlayerComponent>(e, PLAYER_SPEED);
+    registry.emplace<ColorComponent>(e, stats.color);
+    registry.emplace<PlayerComponent>(e, PLAYER_SPEED, Vector2{ 1.0f, 0.0f }, 0.0f, 0.0f, stats.damage, stats.projectiles, 0.0f);
+    registry.emplace<HealthComponent>(e, stats.hp);
+    return e;
+}
+
+entt::entity SpawnChaser(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
+    registry.emplace<CircleComponent>(e, CHASER_RADIUS);
+    registry.emplace<ColorComponent>(e, RED);
+    registry.emplace<ChaserComponent>(e, CHASER_SPEED);
+    registry.emplace<EnemyComponent>(e);
+    registry.emplace<HealthComponent>(e, CHASER_HP);
 
     return e;
 }
 
-void PlayerMovement(entt::registry& registry) {
+entt::entity SpawnSplitter(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
+    registry.emplace<CircleComponent>(e, SPLITTER_RADIUS);
+    registry.emplace<ColorComponent>(e, ORANGE);
+    registry.emplace<ChaserComponent>(e, SPLITTER_SPEED);
+    registry.emplace<EnemyComponent>(e);
+    registry.emplace<HealthComponent>(e, SPLITTER_HP);
+    registry.emplace<SplitOnDestroyComponent>(e, SPLITTER_PIECES);
+
+    return e;
+}
+
+entt::entity SpawnMiniSplitter(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
+    registry.emplace<CircleComponent>(e, MINI_RADIUS);
+    registry.emplace<ColorComponent>(e, GOLD);
+    registry.emplace<ChaserComponent>(e, MINI_SPEED);
+    registry.emplace<EnemyComponent>(e);
+    registry.emplace<HealthComponent>(e, MINI_HP);
+
+    return e;
+}
+
+entt::entity SpawnWizard(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
+    registry.emplace<CircleComponent>(e, WIZARD_RADIUS);
+    registry.emplace<ColorComponent>(e, PURPLE);
+    registry.emplace<EnemyComponent>(e);
+    registry.emplace<HealthComponent>(e, WIZARD_HP);
+    registry.emplace<WizardComponent>(e, RandomFloat(0.5f, WIZARD_SHOOT_COOLDOWN));
+
+    return e;
+}
+
+entt::entity SpawnSpeedPowerup(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<CircleComponent>(e, POWERUP_RADIUS);
+    registry.emplace<ColorComponent>(e, LIME);
+    registry.emplace<SpeedPowerupComponent>(e);
+    registry.emplace<SelfDestructComponent>(e, POWERUP_LIFETIME);
+
+    return e;
+}
+
+entt::entity SpawnBoss(entt::registry& registry, Vector2 position) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
+    registry.emplace<CircleComponent>(e, BOSS_RADIUS);
+    registry.emplace<ColorComponent>(e, MAROON);
+    registry.emplace<ChaserComponent>(e, BOSS_SPEED);
+    registry.emplace<EnemyComponent>(e);
+    registry.emplace<HealthComponent>(e, BOSS_HP);
+
+    return e;
+}
+
+entt::entity SpawnBullet(entt::registry& registry, Vector2 position, Vector2 direction, int damage) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2Scale(direction, BULLET_SPEED));
+    registry.emplace<CircleComponent>(e, BULLET_RADIUS);
+    registry.emplace<ColorComponent>(e, BLACK);
+    registry.emplace<BulletComponent>(e, damage);   // CHANGED: was BULLET_DAMAGE
+    registry.emplace<SelfDestructComponent>(e, BULLET_LIFETIME);
+
+    return e;
+}
+
+entt::entity SpawnEnemyBullet(entt::registry& registry, Vector2 position, Vector2 direction) {
+    entt::entity e = registry.create();
+
+    registry.emplace<TransformComponent>(e, position);
+    registry.emplace<VelocityComponent>(e, Vector2Scale(direction, WIZARD_BULLET_SPEED));
+    registry.emplace<CircleComponent>(e, WIZARD_BULLET_RADIUS);
+    registry.emplace<ColorComponent>(e, MAGENTA);
+    registry.emplace<EnemyBulletComponent>(e, WIZARD_BULLET_DAMAGE);
+    registry.emplace<SelfDestructComponent>(e, WIZARD_BULLET_LIFETIME);
+
+    return e;
+}
+
+Vector2 RandomEdgePosition() {
+    int side = GetRandomValue(0, 3);
+    if (side == 0) return { RandomFloat(0.0f, (float)WINDOW_WIDTH), 0.0f };
+    if (side == 1) return { RandomFloat(0.0f, (float)WINDOW_WIDTH), (float)WINDOW_HEIGHT };
+    if (side == 2) return { 0.0f, RandomFloat(0.0f, (float)WINDOW_HEIGHT) };
+    return { (float)WINDOW_WIDTH, RandomFloat(0.0f, (float)WINDOW_HEIGHT) };
+}
+
+bool FindNearestPlayer(entt::registry& registry, Vector2 from, Vector2& result) {
+    bool found = false;
+    float best_distance = 0.0f;
+
+    auto players = registry.view<PlayerComponent, TransformComponent>();
+    for (auto p : players) {
+        Vector2 pos = registry.get<TransformComponent>(p).position;
+        float d = Vector2Distance(from, pos);
+        if (!found || d < best_distance) {
+            found = true;
+            best_distance = d;
+            result = pos;
+        }
+    }
+    return found;
+}
+
+void HurtPlayer(entt::registry& registry, entt::entity player_entity, int damage) {
+    PlayerComponent& player = registry.get<PlayerComponent>(player_entity);
+    if (player.invincible_timer > 0.0f) return;
+
+    HealthComponent& health = registry.get<HealthComponent>(player_entity);
+    health.hp -= damage;
+    player.invincible_timer = INVINCIBLE_TIME;
+
+    if (health.hp <= 0) {
+        registry.emplace_or_replace<DestroyComponent>(player_entity);
+    }
+}
+
+void PlayerMovement(entt::registry& registry, float delta_time) {
     auto view = registry.view<PlayerComponent, VelocityComponent>();
     for (auto e : view) {
         PlayerComponent& p = registry.get<PlayerComponent>(e);
@@ -99,9 +351,36 @@ void PlayerMovement(entt::registry& registry) {
 
         if (Vector2Length(dir) > 0.0f) {
             dir = Vector2Normalize(dir);
+            p.facing = dir;
         }
 
-        v.velocity = Vector2Scale(dir, p.speed);
+        float speed = p.speed;
+        p.speed_boost_timer -= delta_time;
+        if (p.speed_boost_timer > 0.0f) {
+            speed *= SPEED_BOOST_MULTIPLIER;
+        }
+
+        v.velocity = Vector2Scale(dir, speed);
+    }
+}
+
+void PlayerShoot(entt::registry& registry, float delta_time) {
+    auto view = registry.view<PlayerComponent>();
+    for (auto e : view) {
+        PlayerComponent& p = registry.get<PlayerComponent>(e);
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+
+        p.shoot_timer -= delta_time;
+
+        if (IsKeyDown(KEY_SPACE) && p.shoot_timer <= 0.0f) {
+            for (int i = 0; i < p.projectile_count; i++) {
+                float offset = (i - (p.projectile_count - 1) / 2.0f) * SPREAD_ANGLE;
+                Vector2 direction = Vector2Rotate(p.facing, offset);
+                Vector2 start = Vector2Add(pos, Vector2Scale(direction, PLAYER_RADIUS + BULLET_RADIUS));
+                SpawnBullet(registry, start, direction, p.damage);
+            }
+            p.shoot_timer = SHOOT_COOLDOWN;
+        }
     }
 }
 
@@ -114,25 +393,11 @@ void CircleMovement(entt::registry& registry, float delta_time) {
     }
 }
 
-void Bounce(entt::registry& registry) {
-    auto view = registry.view<TransformComponent, VelocityComponent, CircleComponent>();
+void KeepInScreen(entt::registry& registry) {
+    auto view = registry.view<TransformComponent, CircleComponent>(entt::exclude<BulletComponent, EnemyBulletComponent>);
     for (auto e : view) {
         auto& t = registry.get<TransformComponent>(e);
-        auto& v = registry.get<VelocityComponent>(e);
         float r = registry.get<CircleComponent>(e).radius;
-
-        if (t.position.x - r < 0 && v.velocity.x < 0) {
-            v.velocity.x *= -1;
-        }
-        if (t.position.x + r > WINDOW_WIDTH && v.velocity.x > 0) {
-            v.velocity.x *= -1;
-        }
-        if (t.position.y - r < 0 && v.velocity.y < 0) {
-            v.velocity.y *= -1;
-        }
-        if (t.position.y + r > WINDOW_HEIGHT && v.velocity.y > 0) {
-            v.velocity.y *= -1;
-        }
 
         t.position.x = Clamp(t.position.x, r, WINDOW_WIDTH - r);
         t.position.y = Clamp(t.position.y, r, WINDOW_HEIGHT - r);
@@ -140,45 +405,341 @@ void Bounce(entt::registry& registry) {
 }
 
 void DrawCircles(entt::registry& registry) {
-    auto view = registry.view<TransformComponent, CircleComponent, ColorComponent>();
+    auto view = registry.view<TransformComponent, CircleComponent, ColorComponent>(entt::exclude<SpeedPowerupComponent>);
     for (auto e : view) {
         DrawCircleV(registry.get<TransformComponent>(e).position, registry.get<CircleComponent>(e).radius, registry.get<ColorComponent>(e).color);
     }
 }
 
+int ClassSelectInput() {
+    if (IsKeyPressed(KEY_ONE)) return KNIGHT;
+    if (IsKeyPressed(KEY_TWO)) return MAGE;
+    if (IsKeyPressed(KEY_THREE)) return COWBOY;
+    return -1;
+}
 
-//can be used for wave spawning timer 
-/*
-void Spawn(entt::registry& registry, float delta_time, float& spawn_timer) {
-    spawn_timer += delta_time;
-    while (spawn_timer >= spawn_interval) {
-        SpawnAsteroid(registry, RandomCenterPosition());
-        spawn_timer -= spawn_interval;
+void DrawClassSelect() {
+    const char* title = "CHOOSE YOUR CLASS";
+    DrawText(title, (WINDOW_WIDTH - MeasureText(title, 50)) / 2, 80, 50, BLACK);
+
+    const int card_width = 300;
+    const int card_height = 320;
+    const int gap = 40;
+    int start_x = (WINDOW_WIDTH - (3 * card_width + 2 * gap)) / 2;
+    int y = 200;
+
+    for (int i = 0; i < 3; i++) {
+        const ClassStats& c = CLASS_STATS[i];
+        int x = start_x + i * (card_width + gap);
+
+        DrawRectangleLines(x, y, card_width, card_height, BLACK);
+        DrawCircle(x + card_width / 2, y + 70, PLAYER_RADIUS * 2, c.color);
+        DrawText(TextFormat("[%d] %s", i + 1, c.name), x + 20, y + 140, 30, BLACK);
+        DrawText(c.perk, x + 20, y + 180, 20, DARKGRAY);
+        DrawText(TextFormat("HP: %d", c.hp), x + 20, y + 225, 20, BLACK);
+        DrawText(TextFormat("Damage: %d", c.damage), x + 20, y + 255, 20, BLACK);
+        DrawText(TextFormat("Projectiles: %d", c.projectiles), x + 20, y + 285, 20, BLACK);
+    }
+
+    const char* hint = "Press 1, 2 or 3";
+    DrawText(hint, (WINDOW_WIDTH - MeasureText(hint, 24)) / 2, 580, 24, DARKGRAY);
+}
+
+void DrawFacing(entt::registry& registry) {
+    auto view = registry.view<PlayerComponent, TransformComponent>();
+    for (auto e : view) {
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+        Vector2 facing = registry.get<PlayerComponent>(e).facing;
+        DrawLineEx(pos, Vector2Add(pos, Vector2Scale(facing, PLAYER_RADIUS + 10.0f)), 3.0f, BLACK);
     }
 }
-*/
 
-//can be used for CHASER enemy movement
-/*
-void MouseAttract(entt::registry& registry, float delta_time) {
-    Vector2 mouse = GetMousePosition();
-    auto view = registry.view<TransformComponent, VelocityComponent, MouseAttractorComponent>();
+void DrawHealth(entt::registry& registry) {
+    auto view = registry.view<HealthComponent, TransformComponent, CircleComponent>();
     for (auto e : view) {
-        TransformComponent& t = registry.get<TransformComponent>(e);
-        VelocityComponent& v = registry.get<VelocityComponent>(e);
-        MouseAttractorComponent& a = registry.get<MouseAttractorComponent>(e);
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+        float r = registry.get<CircleComponent>(e).radius;
+        int hp = registry.get<HealthComponent>(e).hp;
+        DrawText(TextFormat("%d", hp), (int)pos.x - 5, (int)(pos.y - r - 22), 20, BLACK);
+    }
+}
 
-        Vector2 to_mouse = Vector2Subtract(mouse, t.position);
-        if (Vector2Length(to_mouse) < 1.0f) continue;
+void StartStage(entt::registry& registry, StageState& stage) {
+    stage.spawn_queue.clear();
+    stage.spawn_timer = 0.0f;
 
-        v.velocity = Vector2Add(v.velocity, Vector2Scale(Vector2Normalize(to_mouse), a.force * delta_time));
+    int powerup_count = stage.number - 1;
+    for (int i = 0; i < powerup_count; i++) {
+        float strip_width = (WINDOW_WIDTH - 200.0f) / powerup_count;
+        float x = 100.0f + strip_width * i + RandomFloat(0.0f, strip_width);
+        float y = RandomFloat(100.0f, WINDOW_HEIGHT - 100.0f);
+        SpawnSpeedPowerup(registry, Vector2{ x, y });
+    }
 
-        if (Vector2Length(v.velocity) > max_speed) {
-            v.velocity = Vector2Scale(Vector2Normalize(v.velocity), max_speed);
+    if (stage.number == BOSS_STAGE) {
+        SpawnBoss(registry, Vector2{ WINDOW_WIDTH / 2.0f, 150.0f });
+        return;
+    }
+
+    const StageInfo& info = STAGES[stage.number - 1];
+    for (int i = 0; i < info.chasers; i++)   stage.spawn_queue.push_back(ENEMY_CHASER);
+    for (int i = 0; i < info.splitters; i++) stage.spawn_queue.push_back(ENEMY_SPLITTER);
+    for (int i = 0; i < info.wizards; i++)   stage.spawn_queue.push_back(ENEMY_WIZARD);
+
+    for (int i = (int)stage.spawn_queue.size() - 1; i > 0; i--) {
+        int j = GetRandomValue(0, i);
+        std::swap(stage.spawn_queue[i], stage.spawn_queue[j]);
+    }
+}
+
+void UpdateStage(entt::registry& registry, StageState& stage, float delta_time) {
+    if (stage.won) return;
+
+    if (stage.break_timer > 0.0f) {
+        stage.break_timer -= delta_time;
+        if (stage.break_timer <= 0.0f) {
+            stage.number++;
+            StartStage(registry, stage);
+        }
+        return;
+    }
+
+    if (!stage.spawn_queue.empty()) {
+        stage.spawn_timer += delta_time;
+        if (stage.spawn_timer >= STAGE_SPAWN_INTERVAL) {
+            stage.spawn_timer = 0.0f;
+
+            int type = stage.spawn_queue.back();
+            stage.spawn_queue.pop_back();
+            Vector2 pos = RandomEdgePosition();
+
+            if (type == ENEMY_CHASER) {
+                SpawnChaser(registry, pos);
+            } else if (type == ENEMY_SPLITTER) {
+                SpawnSplitter(registry, pos);
+            } else {
+                SpawnWizard(registry, pos);
+            }
+        }
+        return;
+    }
+
+    if (registry.view<EnemyComponent>().size() == 0) {
+        if (stage.number == BOSS_STAGE) {
+            stage.won = true;
+        } else {
+            stage.break_timer = STAGE_BREAK_TIME;
         }
     }
 }
-*/
+
+void DrawStageInfo(const StageState& stage) {
+    if (stage.number == BOSS_STAGE) {
+        DrawText("BOSS STAGE", 10, 35, 24, MAROON);
+    } else {
+        DrawText(TextFormat("Stage %d / %d", stage.number, BOSS_STAGE - 1), 10, 35, 24, BLACK);
+    }
+
+    if (stage.break_timer > 0.0f) {
+        const char* text = "STAGE CLEARED";
+        DrawText(text, (WINDOW_WIDTH - MeasureText(text, 60)) / 2, WINDOW_HEIGHT / 2 - 30, 60, DARKGREEN);
+    }
+
+    if (stage.won) {
+        const char* text = "YOU WIN";
+        DrawText(text, (WINDOW_WIDTH - MeasureText(text, 60)) / 2, WINDOW_HEIGHT / 2 - 30, 60, DARKGREEN);
+    }
+}
+
+void ChaserMovement(entt::registry& registry) {
+    auto chasers = registry.view<ChaserComponent, TransformComponent, VelocityComponent>();
+
+    for (auto c : chasers) {
+        TransformComponent& t = registry.get<TransformComponent>(c);
+        VelocityComponent& v = registry.get<VelocityComponent>(c);
+        ChaserComponent& chaser = registry.get<ChaserComponent>(c);
+
+        Vector2 target;
+        if (!FindNearestPlayer(registry, t.position, target) || Vector2Distance(t.position, target) < 1.0f) {
+            v.velocity = Vector2Zero();
+            continue;
+        }
+
+        v.velocity = Vector2Scale(Vector2Normalize(Vector2Subtract(target, t.position)), chaser.speed);
+    }
+}
+
+void WizardMovement(entt::registry& registry) {
+    auto wizards = registry.view<WizardComponent, TransformComponent, VelocityComponent>();
+
+    for (auto w : wizards) {
+        TransformComponent& t = registry.get<TransformComponent>(w);
+        VelocityComponent& v = registry.get<VelocityComponent>(w);
+
+        Vector2 target;
+        if (!FindNearestPlayer(registry, t.position, target)) {
+            v.velocity = Vector2Zero();
+            continue;
+        }
+
+        float distance = Vector2Distance(t.position, target);
+        Vector2 toward_player = Vector2Normalize(Vector2Subtract(target, t.position));
+
+        if (distance > WIZARD_KEEP_DISTANCE + WIZARD_DISTANCE_MARGIN) {
+            v.velocity = Vector2Scale(toward_player, WIZARD_SPEED);
+        } else if (distance < WIZARD_KEEP_DISTANCE - WIZARD_DISTANCE_MARGIN) {
+            v.velocity = Vector2Scale(toward_player, -WIZARD_SPEED);
+        } else {
+            v.velocity = Vector2Zero();
+        }
+    }
+}
+
+void WizardShoot(entt::registry& registry, float delta_time) {
+    auto wizards = registry.view<WizardComponent>();
+
+    for (auto w : wizards) {
+        WizardComponent& wizard = registry.get<WizardComponent>(w);
+        wizard.shoot_timer -= delta_time;
+        if (wizard.shoot_timer > 0.0f) continue;
+
+        Vector2 pos = registry.get<TransformComponent>(w).position;
+        Vector2 target;
+        if (!FindNearestPlayer(registry, pos, target)) continue;
+
+        Vector2 direction = Vector2Normalize(Vector2Subtract(target, pos));
+        Vector2 start = Vector2Add(pos, Vector2Scale(direction, WIZARD_RADIUS + WIZARD_BULLET_RADIUS));
+        SpawnEnemyBullet(registry, start, direction);
+
+        wizard.shoot_timer = WIZARD_SHOOT_COOLDOWN;
+    }
+}
+
+void BulletHitEnemy(entt::registry& registry) {
+    auto bullets = registry.view<BulletComponent, TransformComponent, CircleComponent>();
+    auto enemies = registry.view<EnemyComponent, HealthComponent, TransformComponent, CircleComponent>();
+
+    for (auto b : bullets) {
+        BulletComponent& bullet = registry.get<BulletComponent>(b);
+        Vector2 b_pos = registry.get<TransformComponent>(b).position;
+        float b_radius = registry.get<CircleComponent>(b).radius;
+
+        for (auto e : enemies) {
+            Vector2 e_pos = registry.get<TransformComponent>(e).position;
+            float e_radius = registry.get<CircleComponent>(e).radius;
+
+            if (CheckCollisionCircles(b_pos, b_radius, e_pos, e_radius)) {
+                HealthComponent& health = registry.get<HealthComponent>(e);
+                health.hp -= bullet.damage;
+
+                registry.emplace_or_replace<DestroyComponent>(b);
+                if (health.hp <= 0) {
+                    registry.emplace_or_replace<DestroyComponent>(e);
+                }
+                break;
+            }
+        }
+    }
+}
+
+void UpdateInvincibility(entt::registry& registry, float delta_time) {
+    auto view = registry.view<PlayerComponent>();
+    for (auto e : view) {
+        registry.get<PlayerComponent>(e).invincible_timer -= delta_time;
+    }
+}
+
+void EnemyTouchPlayer(entt::registry& registry) {
+    auto players = registry.view<PlayerComponent, TransformComponent, CircleComponent>();
+    auto enemies = registry.view<EnemyComponent, TransformComponent, CircleComponent>();
+
+    for (auto p : players) {
+        Vector2 p_pos = registry.get<TransformComponent>(p).position;
+        float p_radius = registry.get<CircleComponent>(p).radius;
+
+        for (auto e : enemies) {
+            Vector2 e_pos = registry.get<TransformComponent>(e).position;
+            float e_radius = registry.get<CircleComponent>(e).radius;
+
+            if (CheckCollisionCircles(p_pos, p_radius, e_pos, e_radius)) {
+                HurtPlayer(registry, p, 1);
+                break;
+            }
+        }
+    }
+}
+
+void EnemyBulletHitPlayer(entt::registry& registry) {
+    auto bullets = registry.view<EnemyBulletComponent, TransformComponent, CircleComponent>();
+    auto players = registry.view<PlayerComponent, TransformComponent, CircleComponent>();
+
+    for (auto b : bullets) {
+        EnemyBulletComponent& bullet = registry.get<EnemyBulletComponent>(b);
+        Vector2 b_pos = registry.get<TransformComponent>(b).position;
+        float b_radius = registry.get<CircleComponent>(b).radius;
+
+        for (auto p : players) {
+            Vector2 p_pos = registry.get<TransformComponent>(p).position;
+            float p_radius = registry.get<CircleComponent>(p).radius;
+
+            if (CheckCollisionCircles(b_pos, b_radius, p_pos, p_radius)) {
+                HurtPlayer(registry, p, bullet.damage);
+                registry.emplace_or_replace<DestroyComponent>(b);
+                break;
+            }
+        }
+    }
+}
+
+void PickupPowerups(entt::registry& registry) {
+    auto players = registry.view<PlayerComponent, TransformComponent, CircleComponent>();
+    auto powerups = registry.view<SpeedPowerupComponent, TransformComponent, CircleComponent>();
+
+    for (auto p : players) {
+        Vector2 p_pos = registry.get<TransformComponent>(p).position;
+        float p_radius = registry.get<CircleComponent>(p).radius;
+
+        for (auto u : powerups) {
+            Vector2 u_pos = registry.get<TransformComponent>(u).position;
+            float u_radius = registry.get<CircleComponent>(u).radius;
+
+            if (CheckCollisionCircles(p_pos, p_radius, u_pos, u_radius)) {
+                registry.get<PlayerComponent>(p).speed_boost_timer = SPEED_BOOST_TIME;
+                registry.emplace_or_replace<DestroyComponent>(u);
+                break;
+            }
+        }
+    }
+}
+
+void DrawPowerups(entt::registry& registry) {
+    auto view = registry.view<SpeedPowerupComponent, TransformComponent, CircleComponent, ColorComponent>();
+    for (auto e : view) {
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+        float r = registry.get<CircleComponent>(e).radius;
+        Color color = registry.get<ColorComponent>(e).color;
+
+        Vector2 top = { pos.x, pos.y - r };
+        Vector2 left = { pos.x - r, pos.y };
+        Vector2 right = { pos.x + r, pos.y };
+        DrawTriangle(top, left, right, color);
+        DrawTriangleLines(top, left, right, DARKGREEN);
+
+        Rectangle shaft = { pos.x - r / 3.0f, pos.y, r * 2.0f / 3.0f, r };
+        DrawRectangleRec(shaft, color);
+        DrawRectangleLinesEx(shaft, 2.0f, DARKGREEN);
+    }
+}
+
+void DrawPowerupInfo(entt::registry& registry) {
+    auto view = registry.view<PlayerComponent>();
+    for (auto e : view) {
+        float time_left = registry.get<PlayerComponent>(e).speed_boost_timer;
+        if (time_left > 0.0f) {
+            DrawText(TextFormat("Speed boost: %.1f", time_left), 10, 65, 24, DARKGREEN);
+        }
+    }
+}
 
 void Destroy(entt::registry& registry) {
     std::vector<entt::entity> to_destroy;
@@ -188,16 +749,14 @@ void Destroy(entt::registry& registry) {
     }
 
     for (entt::entity e : to_destroy) {
-        //death??
-        /*
         if (registry.all_of<SplitOnDestroyComponent, TransformComponent>(e)) {
             int count = registry.get<SplitOnDestroyComponent>(e).count;
             Vector2 pos = registry.get<TransformComponent>(e).position;
             for (int i = 0; i < count; i++) {
-                SpawnAsteroid(registry, pos);
+                Vector2 offset = { RandomFloat(-15.0f, 15.0f), RandomFloat(-15.0f, 15.0f) };
+                SpawnMiniSplitter(registry, Vector2Add(pos, offset));
             }
         }
-        */
         registry.destroy(e);
     }
 }
@@ -218,23 +777,57 @@ int main() {
     SetTargetFPS(FPS);
 
     entt::registry registry;
-    float spawn_timer = 0.0f;
+    GameState state = STATE_CLASS_SELECT;
+    StageState stage;
 
-    SpawnPlayer(registry, Vector2{ WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f });
 
     while (!WindowShouldClose()) {
         float delta_time = GetFrameTime();
 
-        PlayerMovement(registry);
+        if (state == STATE_CLASS_SELECT) {
+            int choice = ClassSelectInput();
+            if (choice != -1) {
+                SpawnPlayer(registry, Vector2{ WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f }, (PlayerClass)choice);
+                StartStage(registry, stage);
+                state = STATE_PLAYING;
+            }
+
+            BeginDrawing();
+            ClearBackground(WHITE);
+            DrawClassSelect();
+            EndDrawing();
+            continue;
+        }
+
+        UpdateStage(registry, stage, delta_time);
+        PlayerMovement(registry, delta_time);
+        PlayerShoot(registry, delta_time);
+        ChaserMovement(registry);
+        WizardMovement(registry);
+        WizardShoot(registry, delta_time);
         CircleMovement(registry, delta_time);
-        Bounce(registry);
+        KeepInScreen(registry);
+        BulletHitEnemy(registry);
+        UpdateInvincibility(registry, delta_time);
+        EnemyTouchPlayer(registry);
+        EnemyBulletHitPlayer(registry);
+        PickupPowerups(registry);   // ADDED
         SelfDestruct(registry, delta_time);
         Destroy(registry);
 
         BeginDrawing();
         ClearBackground(WHITE);
         DrawCircles(registry);
-        DrawText("WASD to move", 10, 10, 20, BLACK); 
+        DrawPowerups(registry);
+        DrawFacing(registry);
+        DrawHealth(registry);
+        DrawStageInfo(stage);
+        DrawPowerupInfo(registry);
+        DrawText("WASD to move, SPACE to shoot", 10, 10, 20, BLACK);
+
+        if (registry.view<PlayerComponent>().size() == 0) {
+            DrawText("GAME OVER", WINDOW_WIDTH / 2 - 160, WINDOW_HEIGHT / 2 - 30, 60, RED);
+        }
         EndDrawing();
     }
 
