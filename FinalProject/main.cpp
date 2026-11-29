@@ -2,6 +2,8 @@
 #include <raymath.h>
 #include <vector>
 #include "entt.hpp"
+#include "player_hud.hpp"
+#include "sprite_assets.hpp"
 
 const int WINDOW_WIDTH = 1280;
 const int WINDOW_HEIGHT = 720;
@@ -222,6 +224,12 @@ int main() {
 
     SpawnPlayer(registry, Vector2{ WINDOW_WIDTH / 2.0f, WINDOW_HEIGHT / 2.0f });
 
+    PlayerHud hud;
+    hud.Init("Game Assets");
+    // Sample status effects to preview buff/debuff indicators (remove once gameplay effects are wired)
+    hud.AddStatusEffect("speed_buff", "SPD+", StatusKind::BUFF, 25.0f, Color{ 72, 215, 130, 255 });
+    hud.AddStatusEffect("poison_debuff", "PSN", StatusKind::DEBUFF, 18.0f, Color{ 232, 78, 108, 255 });
+
     while (!WindowShouldClose()) {
         float delta_time = GetFrameTime();
 
@@ -230,14 +238,17 @@ int main() {
         Bounce(registry);
         SelfDestruct(registry, delta_time);
         Destroy(registry);
+        hud.Update(delta_time);
 
         BeginDrawing();
         ClearBackground(WHITE);
         DrawCircles(registry);
-        DrawText("WASD to move", 10, 10, 20, BLACK); 
+        hud.Draw(WINDOW_WIDTH, WINDOW_HEIGHT);
+        DrawText("WASD to move", 16, WINDOW_HEIGHT - 32, 20, DARKGRAY);
         EndDrawing();
     }
 
+    hud.Unload();
     CloseWindow();
     return 0;
 }
