@@ -848,7 +848,6 @@ void PlayerMovement(entt::registry& registry, float delta_time, const GameSettin
 
         if (Vector2Length(dir) > 0.0f) {
             dir = Vector2Normalize(dir);
-            p.facing = dir;
         }
 
         float speed = p.speed;
@@ -858,6 +857,20 @@ void PlayerMovement(entt::registry& registry, float delta_time, const GameSettin
         }
 
         v.velocity = Vector2Scale(dir, speed);
+    }
+}
+
+void PlayerAim(entt::registry& registry, const Camera2D& camera) {
+    Vector2 mouse_world = GetScreenToWorld2D(GetMousePosition(), camera);
+    auto view = registry.view<PlayerComponent, TransformComponent>();
+    for (auto e : view) {
+        PlayerComponent& p = registry.get<PlayerComponent>(e);
+        if (p.is_dead) continue;
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+        Vector2 to_mouse = Vector2Subtract(mouse_world, pos);
+        if (Vector2LengthSqr(to_mouse) > 1.0f) {
+            p.facing = Vector2Normalize(to_mouse);
+        }
     }
 }
 
@@ -1798,7 +1811,7 @@ void DrawGameScene(entt::registry& registry, const SpriteAssetBank& sprites, con
         + key_label(settings.keys[ACTION_LEFT]) + " "
         + key_label(settings.keys[ACTION_DOWN]) + " "
         + key_label(settings.keys[ACTION_RIGHT])
-        + "   Attack: " + key_label(settings.keys[ACTION_ATTACK]);
+        + "   Aim: Mouse   Attack: " + key_label(settings.keys[ACTION_ATTACK]);
     DrawText(hint.c_str(), 17, WINDOW_HEIGHT - 31, 20, BLACK);
     DrawText(hint.c_str(), 16, WINDOW_HEIGHT - 32, 20, RAYWHITE);
 }
@@ -2002,6 +2015,7 @@ int main() {
 
         UpdateStage(registry, stage, arena, camera, delta_time);
         PlayerMovement(registry, delta_time, settings);
+        PlayerAim(registry, camera);
         PlayerShoot(registry, delta_time, settings);
         PlayerMelee(registry, delta_time, settings);
         ChaserMovement(registry);
