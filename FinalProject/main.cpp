@@ -96,6 +96,7 @@ enum GameState {
     STATE_LEADERBOARD,
     STATE_OPTIONS,
     STATE_PLAYING,
+    STATE_PAUSED,
     STATE_NAME_ENTRY
 };
 // for options key binds
@@ -1234,6 +1235,18 @@ bool DrawOptionsScreen(const Texture2D& bg, GameSettings& settings, OptionsUI& u
                 ui.pending_mouse = -1;
             }
         }
+    } else {
+        auto key_label = [](int k) -> std::string {
+            const char* s = KeyName(k);
+            return (s[0] == '\0') ? "-" : s;
+        };
+        std::string hint = "Move: " + key_label(settings.keys[ACTION_UP]) + " "
+            + key_label(settings.keys[ACTION_LEFT]) + " "
+            + key_label(settings.keys[ACTION_DOWN]) + " "
+            + key_label(settings.keys[ACTION_RIGHT])
+            + "   Aim: Mouse   Attack: " + key_label(settings.keys[ACTION_ATTACK])
+            + "   Pause: ESC";
+        DrawText(hint.c_str(), (WINDOW_WIDTH - MeasureText(hint.c_str(), 20)) / 2, 572, 20, LIGHTGRAY);
     }
 
     if (MenuButton(Rectangle{ 330.0f, 610.0f, 280.0f, 60.0f }, "DEFAULT", 32, interact)) {
@@ -1788,7 +1801,7 @@ bool IsPlayerAlive(entt::registry& registry) {
     return false;
 }
 
-void DrawGameScene(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const GameSettings& settings, const ArenaMap& arena, const Camera2D& camera) {
+void DrawGameScene(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const ArenaMap& arena, const Camera2D& camera) {
     ClearBackground(ARENA_VOID_COLOR);
     BeginMode2D(camera);
     DrawArenaMap(arena, camera, WINDOW_WIDTH, WINDOW_HEIGHT);
@@ -1802,21 +1815,38 @@ void DrawGameScene(entt::registry& registry, const SpriteAssetBank& sprites, con
 
     DrawStageInfo(stage);
     hud.Draw(WINDOW_WIDTH, WINDOW_HEIGHT);
-
-    auto key_label = [](int k) -> std::string {
-        const char* s = KeyName(k);
-        return (s[0] == '\0') ? "-" : s;
-    };
-    std::string hint = "Move: " + key_label(settings.keys[ACTION_UP]) + " "
-        + key_label(settings.keys[ACTION_LEFT]) + " "
-        + key_label(settings.keys[ACTION_DOWN]) + " "
-        + key_label(settings.keys[ACTION_RIGHT])
-        + "   Aim: Mouse   Attack: " + key_label(settings.keys[ACTION_ATTACK]);
-    DrawText(hint.c_str(), 17, WINDOW_HEIGHT - 31, 20, BLACK);
-    DrawText(hint.c_str(), 16, WINDOW_HEIGHT - 32, 20, RAYWHITE);
 }
 
-bool DrawNameEntryScreen(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const GameSettings& settings, const ArenaMap& arena, const Camera2D& camera, std::string& run_name) {
+GameState DrawPauseMenu(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const ArenaMap& arena, const Camera2D& camera, bool& quit) {
+    DrawGameScene(registry, sprites, stage, hud, arena, camera);
+    DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Color{ 0, 0, 0, 150 });
+    DrawCenteredTitle("PAUSED", 140, 64);
+
+    const float btnW = 310.0f;
+    const float btnH = 60.0f;
+    const float btnX = (WINDOW_WIDTH - btnW) / 2.0f;
+
+    GameState next = STATE_PAUSED;
+    if (MenuButton(Rectangle{ btnX, 270.0f, btnW, btnH }, "RESUME", 36)) {
+        next = STATE_PLAYING;
+    }
+    if (MenuButton(Rectangle{ btnX, 355.0f, btnW, btnH }, "OPTIONS", 36)) {
+        next = STATE_OPTIONS;
+    }
+    if (MenuButton(Rectangle{ btnX, 440.0f, btnW, btnH }, "MAIN MENU", 32)) {
+        next = STATE_MAIN_MENU;
+    }
+    if (MenuButton(Rectangle{ btnX, 525.0f, btnW, btnH }, "EXIT", 36)) {
+        quit = true;
+    }
+
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        next = STATE_PLAYING;
+    }
+    return next;
+}
+
+bool DrawNameEntryScreen(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const ArenaMap& arena, const Camera2D& camera, std::string& run_name) {
     int c = GetCharPressed();
     while (c > 0) {
         if (c >= 32 && c <= 126 && (int)run_name.size() < NAME_MAX_LEN) {
@@ -1828,7 +1858,7 @@ bool DrawNameEntryScreen(entt::registry& registry, const SpriteAssetBank& sprite
         run_name.pop_back();
     }
 
-    DrawGameScene(registry, sprites, stage, hud, settings, arena, camera);
+    DrawGameScene(registry, sprites, stage, hud, arena, camera);
     DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Color{ 0, 0, 0, 160 });
 
     const char* title = stage.won ? "YOU WIN" : "GAME OVER";
@@ -1900,6 +1930,7 @@ int main() {
 
     entt::registry registry;
     GameState state = STATE_MAIN_MENU;
+    GameState options_return_state = STATE_MAIN_MENU;
     StageState stage;
     PlayerClass chosen_class = KNIGHT;
     float run_end_timer = 0.0f;
@@ -1923,6 +1954,8 @@ int main() {
                 stage = StageState{};
                 hud.ClearStatusEffects();
                 run_end_timer = 0.0f;
+            } else if (next == STATE_OPTIONS) {
+                options_return_state = STATE_MAIN_MENU;
             }
             state = next;
             continue;
@@ -1949,8 +1982,25 @@ int main() {
             if (back) {
                 SaveSettings(settings);
                 options_ui = OptionsUI{};
-                state = STATE_MAIN_MENU;
+                state = options_return_state;
             }
+            continue;
+        }
+
+        if (state == STATE_PAUSED) {
+            BeginDrawing();
+            GameState next = DrawPauseMenu(registry, sprites, stage, hud, arena, camera, quit);
+            EndDrawing();
+
+            if (next == STATE_OPTIONS) {
+                options_return_state = STATE_PAUSED;
+            } else if (next == STATE_MAIN_MENU) {
+                registry.clear();
+                stage = StageState{};
+                hud.ClearStatusEffects();
+                run_end_timer = 0.0f;
+            }
+            state = next;
             continue;
         }
 
@@ -1991,7 +2041,7 @@ int main() {
 
         if (state == STATE_NAME_ENTRY) {
             BeginDrawing();
-            bool save = DrawNameEntryScreen(registry, sprites, stage, hud, settings, arena, camera, run_name);
+            bool save = DrawNameEntryScreen(registry, sprites, stage, hud, arena, camera, run_name);
             EndDrawing();
 
             if (save) {
@@ -2042,10 +2092,12 @@ int main() {
             hud.Update(delta_time);
         }
 
-        BeginDrawing();
-        DrawGameScene(registry, sprites, stage, hud, settings, arena, camera);
-
         bool run_ended = !IsPlayerAlive(registry) || stage.won;
+        bool pause_pressed = !run_ended && IsKeyPressed(KEY_ESCAPE);
+
+        BeginDrawing();
+        DrawGameScene(registry, sprites, stage, hud, arena, camera);
+
         if (!IsPlayerAlive(registry)) {
             const char* go_text = "GAME OVER";
             int gx = (WINDOW_WIDTH - MeasureText(go_text, 60)) / 2;
@@ -2054,6 +2106,10 @@ int main() {
             DrawText(go_text, gx, gy, 60, RED);
         }
         EndDrawing();
+
+        if (pause_pressed) {
+            state = STATE_PAUSED;
+        }
 
         if (run_ended) {
             run_end_timer += delta_time;
