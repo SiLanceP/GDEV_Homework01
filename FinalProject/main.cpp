@@ -11,7 +11,6 @@
 #include "entt.hpp"
 #include "player_hud.hpp" //separate hud file just for HUD
 #include "sprite_assets.hpp" //separte file just for sprite assets (handled the tedious animation and cutting of the sprite sheets)
-#include "arena_map.hpp"
 
 const int WINDOW_WIDTH = 1280;
 const int WINDOW_HEIGHT = 720;
@@ -58,6 +57,14 @@ const float POWERUP_LIFETIME = 20.0f;
 const float MELEE_RANGE = 55.0f; //range of melee attacks
 const float MELEE_RADIUS = 45.0f; //hit circle
 const float SPAWN_CAMERA_MARGIN = 32.0f; //extra buffer so enemies spawn fully off-screen
+const float MAP_SCALE = 4.0f; //scales 544x432 map.png to 2176x1728 world units
+const Color ARENA_VOID_COLOR = { 29, 28, 43, 255 };
+//pixel offsets inside map.png (544x432) where the walkable floor begins/ends
+const float MAP_WALL_LEFT_PX = 48.0f;
+const float MAP_WALL_RIGHT_PX = 48.0f;
+const float MAP_WALL_TOP_PX = 80.0f;
+const float MAP_WALL_BOTTOM_PX = 48.0f;
+const float MAP_CAMERA_MARGIN_PX = 32.0f;
 
 //g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
 
@@ -131,6 +138,18 @@ struct LeaderboardEntry {
     int wave;
     int player_class;
     float seconds;
+};
+
+struct ArenaMap {
+    Texture2D texture = {};
+    float scale = MAP_SCALE;
+    float world_width = (float)WINDOW_WIDTH;
+    float world_height = (float)WINDOW_HEIGHT;
+    std::vector<Rectangle> walls; //invisible wall colliders around the arena
+    Rectangle camera_bounds = { 0.0f, 0.0f, (float)WINDOW_WIDTH, (float)WINDOW_HEIGHT };
+    Rectangle floor_bounds = { 0.0f, 0.0f, (float)WINDOW_WIDTH, (float)WINDOW_HEIGHT };
+    bool show_wall_debug = false;
+    bool loaded = false;
 };
 
 enum EnemyType { ENEMY_CHASER, ENEMY_SPLITTER, ENEMY_WIZARD };
@@ -620,6 +639,146 @@ void SaveLeaderboard(const std::vector<LeaderboardEntry>& board) {
     for (const auto& entry : board) {
         file << entry.score << " " << entry.wave << " " << entry.player_class << " " << entry.seconds << " " << entry.name << "\n";
     }
+}
+
+bool LoadArenaMap(ArenaMap& map, const std::string& image_path, int fallback_w = WINDOW_WIDTH, int fallback_h = WINDOW_HEIGHT) {
+    map = ArenaMap{};
+
+    map.texture = LoadTexture(image_path.c_str());
+    if (map.texture.id == 0) {
+        map.world_width = (float)fallback_w;
+        map.world_height = (float)fallback_h;
+        map.camera_bounds = { 0.0f, 0.0f, (float)fallback_w, (float)fallback_h };
+        map.floor_bounds = { 0.0f, 0.0f, (float)fallback_w, (float)fallback_h };
+        return false;
+    }
+
+    SetTextureFilter(map.texture, TEXTURE_FILTER_POINT);
+
+    map.world_width = (float)map.texture.width * map.scale;
+    map.world_height = (float)map.texture.height * map.scale;
+
+    float left = MAP_WALL_LEFT_PX * map.scale;
+    float right = map.world_width - MAP_WALL_RIGHT_PX * map.scale;
+    float top = MAP_WALL_TOP_PX * map.scale;
+    float bottom = map.world_height - MAP_WALL_BOTTOM_PX * map.scale;
+
+    map.floor_bounds = { left, top, right - left, bottom - top };
+
+    float margin = MAP_CAMERA_MARGIN_PX * map.scale;
+    map.camera_bounds = { margin, margin, map.world_width - margin * 2.0f, map.world_height - margin * 2.0f };
+
+    //4 solid invisible walls framing the walkable floor inside map.png
+    map.walls.push_back(Rectangle{ 0.0f, 0.0f, map.world_width, top });                       //top wall
+    map.walls.push_back(Rectangle{ 0.0f, bottom, map.world_width, map.world_height - bottom }); //bottom wall
+    map.walls.push_back(Rectangle{ 0.0f, 0.0f, left, map.world_height });                     //left wall
+    map.walls.push_back(Rectangle{ right, 0.0f, map.world_width - right, map.world_height }); //right wall
+
+    map.loaded = true;
+    return true;
+}
+
+void UnloadArenaMap(ArenaMap& map) {
+    if (map.texture.id != 0) {
+        UnloadTexture(map.texture);
+        map.texture = {};
+    }
+    map.walls.clear();
+    map.loaded = false;
+}
+
+Camera2D InitArenaCamera(Vector2 target, int screen_width, int screen_height) {
+    Camera2D cam{};
+    cam.offset = Vector2{ screen_width * 0.5f, screen_height * 0.5f };
+    cam.target = Vector2{ roundf(target.x), roundf(target.y) };
+    cam.rotation = 0.0f;
+    cam.zoom = 1.0f;
+    return cam;
+}
+
+void UpdateArenaCamera(Camera2D& camera, const ArenaMap& map, Vector2 focus, int screen_width, int screen_height) {
+    float half_w = (screen_width * 0.5f) / camera.zoom;
+    float half_h = (screen_height * 0.5f) / camera.zoom;
+
+    float min_x = map.camera_bounds.x + half_w;
+    float max_x = map.camera_bounds.x + map.camera_bounds.width - half_w;
+    float min_y = map.camera_bounds.y + half_h;
+    float max_y = map.camera_bounds.y + map.camera_bounds.height - half_h;
+
+    float tx = (min_x <= max_x) ? Clamp(focus.x, min_x, max_x) : (map.camera_bounds.x + map.camera_bounds.width * 0.5f);
+    float ty = (min_y <= max_y) ? Clamp(focus.y, min_y, max_y) : (map.camera_bounds.y + map.camera_bounds.height * 0.5f);
+    camera.target = Vector2{ roundf(tx), roundf(ty) };
+}
+
+Rectangle GetCameraWorldRect(const Camera2D& camera, int screen_width, int screen_height) {
+    return Rectangle{
+        camera.target.x - camera.offset.x / camera.zoom,
+        camera.target.y - camera.offset.y / camera.zoom,
+        screen_width / camera.zoom,
+        screen_height / camera.zoom
+    };
+}
+
+void DrawArenaMap(const ArenaMap& map, const Camera2D& /*camera*/, int /*screen_width*/, int /*screen_height*/) {
+    if (!map.loaded) return;
+
+    Rectangle src{ 0.0f, 0.0f, (float)map.texture.width, (float)map.texture.height };
+    Rectangle dst{ 0.0f, 0.0f, map.world_width, map.world_height };
+    DrawTexturePro(map.texture, src, dst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+
+    if (map.show_wall_debug) {
+        for (const Rectangle& wall : map.walls) {
+            DrawRectangleRec(wall, Color{ 255, 0, 0, 70 });
+            DrawRectangleLinesEx(wall, 2.0f, RED);
+        }
+    }
+}
+
+bool CollidesWithMap(const ArenaMap& map, Vector2 pos, float radius, int fallback_w = WINDOW_WIDTH, int fallback_h = WINDOW_HEIGHT) {
+    if (!map.loaded) {
+        return pos.x - radius < 0.0f || pos.x + radius > fallback_w ||
+               pos.y - radius < 0.0f || pos.y + radius > fallback_h;
+    }
+
+    for (const Rectangle& wall : map.walls) {
+        if (CheckCollisionCircleRec(pos, radius, wall)) {
+            return true;
+        }
+    }
+
+    return pos.x - radius < 0.0f || pos.x + radius > map.world_width ||
+           pos.y - radius < 0.0f || pos.y + radius > map.world_height;
+}
+
+void ResolveCircleMapCollision(const ArenaMap& map, Vector2& pos, float radius, int fallback_w = WINDOW_WIDTH, int fallback_h = WINDOW_HEIGHT) {
+    if (!map.loaded) {
+        pos.x = Clamp(pos.x, radius, fallback_w - radius);
+        pos.y = Clamp(pos.y, radius, fallback_h - radius);
+        return;
+    }
+
+    for (const Rectangle& wall : map.walls) {
+        float cx = Clamp(pos.x, wall.x, wall.x + wall.width);
+        float cy = Clamp(pos.y, wall.y, wall.y + wall.height);
+        float dx = pos.x - cx;
+        float dy = pos.y - cy;
+        float dist_sq = dx * dx + dy * dy;
+
+        if (dist_sq < radius * radius && dist_sq > 0.0001f) {
+            float dist = sqrtf(dist_sq);
+            float overlap = radius - dist;
+            pos.x += (dx / dist) * overlap;
+            pos.y += (dy / dist) * overlap;
+        }
+    }
+
+    //keep entity inside the walkable floor even if pushed deep into a wall
+    float min_x = map.floor_bounds.x + radius;
+    float max_x = map.floor_bounds.x + map.floor_bounds.width - radius;
+    float min_y = map.floor_bounds.y + radius;
+    float max_y = map.floor_bounds.y + map.floor_bounds.height - radius;
+    if (min_x <= max_x) pos.x = Clamp(pos.x, min_x, max_x);
+    if (min_y <= max_y) pos.y = Clamp(pos.y, min_y, max_y);
 }
 
 void UpdateArenaCameraFromPlayer(Camera2D& camera, const ArenaMap& map, entt::registry& registry) {
@@ -1703,7 +1862,7 @@ int main() {
     ui_click = LoadSound("Game Assets/UI sounds/OGG/Minimalist1.ogg");
 
     ArenaMap arena;
-    LoadArenaMap(arena, "Game Assets/Arena_Map/map.json", "Game Assets/Arena_Map/spritesheet.png", WINDOW_WIDTH, WINDOW_HEIGHT);
+    LoadArenaMap(arena, "Game Assets/Arena_Map/map.png", WINDOW_WIDTH, WINDOW_HEIGHT);
     Camera2D camera = InitArenaCamera(Vector2{
         arena.floor_bounds.x + arena.floor_bounds.width * 0.5f,
         arena.floor_bounds.y + arena.floor_bounds.height * 0.5f
