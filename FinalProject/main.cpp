@@ -55,11 +55,10 @@ const float SPEED_BOOST_TIME = 5.0f;
 const float POWERUP_RADIUS = 20.0f;
 const float POWERUP_LIFETIME = 20.0f;
 const float MELEE_RANGE = 55.0f; //range of melee attacks
-const float MELEE_RADIUS = 45.0f; //hit circle
-const float SPAWN_CAMERA_MARGIN = 32.0f; //extra buffer so enemies spawn fully off-screen
-const float MAP_SCALE = 4.0f; //scales 544x432 map.png to 2176x1728 world units
+const float MELEE_RADIUS = 45.0f; //hit circle 
+const float SPAWN_CAMERA_MARGIN = 32.0f; //extra buffer so enemies spawn off-screen of the player
+const float MAP_SCALE = 4.0f; //scales the map.png to something bigger and playable
 const Color ARENA_VOID_COLOR = { 29, 28, 43, 255 };
-//pixel offsets inside map.png (544x432) where the walkable floor begins/ends
 const float MAP_WALL_LEFT_PX = 48.0f;
 const float MAP_WALL_RIGHT_PX = 48.0f;
 const float MAP_WALL_TOP_PX = 80.0f;
@@ -115,7 +114,7 @@ const char* SETTINGS_FILE = "settings.txt";
 const char* LEADERBOARD_FILE = "leaderboard.txt";
 const int LEADERBOARD_MAX = 10;
 const int NAME_MAX_LEN = 12;
-const float RUN_END_DELAY = 1.5f; //death animation play before name entry
+const float RUN_END_DELAY = 1.5f;
 
 //shared by all menu buttons
 Sound ui_click = {};
@@ -145,7 +144,7 @@ struct ArenaMap {
     float scale = MAP_SCALE;
     float world_width = (float)WINDOW_WIDTH;
     float world_height = (float)WINDOW_HEIGHT;
-    std::vector<Rectangle> walls; //invisible wall colliders around the arena
+    std::vector<Rectangle> walls; //invisible walls
     Rectangle camera_bounds = { 0.0f, 0.0f, (float)WINDOW_WIDTH, (float)WINDOW_HEIGHT };
     Rectangle floor_bounds = { 0.0f, 0.0f, (float)WINDOW_WIDTH, (float)WINDOW_HEIGHT };
     bool show_wall_debug = false;
@@ -391,7 +390,7 @@ entt::entity SpawnBullet(entt::registry& registry, Vector2 position, Vector2 dir
     registry.emplace<VelocityComponent>(e, Vector2Scale(direction, BULLET_SPEED));
     registry.emplace<CircleComponent>(e, BULLET_RADIUS);
     registry.emplace<ColorComponent>(e, BLACK);
-    registry.emplace<BulletComponent>(e, damage, sprite);   // CHANGED: was BULLET_DAMAGE
+    registry.emplace<BulletComponent>(e, damage, sprite);   
     registry.emplace<SelfDestructComponent>(e, BULLET_LIFETIME);
 
     return e;
@@ -668,7 +667,7 @@ bool LoadArenaMap(ArenaMap& map, const std::string& image_path, int fallback_w =
     float margin = MAP_CAMERA_MARGIN_PX * map.scale;
     map.camera_bounds = { margin, margin, map.world_width - margin * 2.0f, map.world_height - margin * 2.0f };
 
-    //4 solid invisible walls framing the walkable floor inside map.png
+    //invisible walls to highlight walkable floor for the map
     map.walls.push_back(Rectangle{ 0.0f, 0.0f, map.world_width, top });                       //top wall
     map.walls.push_back(Rectangle{ 0.0f, bottom, map.world_width, map.world_height - bottom }); //bottom wall
     map.walls.push_back(Rectangle{ 0.0f, 0.0f, left, map.world_height });                     //left wall
