@@ -65,7 +65,7 @@ const float MAP_WALL_TOP_PX = 80.0f;
 const float MAP_WALL_BOTTOM_PX = 48.0f;
 const float MAP_CAMERA_MARGIN_PX = 32.0f;
 
-//g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
+//g++ main.cpp -o out.exe -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
 
 enum PlayerClass { KNIGHT = 0, ARCHER = 1};
 
@@ -226,7 +226,16 @@ struct HealthComponent {
     int max_hp;
 };
 
-struct EnemyComponent {};
+struct ArmorComponent {
+    int armor;
+    int max_armor;
+};
+
+struct EnemyComponent {
+    bool just_attacked = false; //for attack animations
+    bool just_hurt = false; //hit animation
+    bool is_dead = false; //death animation
+};
 
 struct BulletComponent {
     int damage;
@@ -298,10 +307,16 @@ entt::entity SpawnPlayer(entt::registry& registry, Vector2 position, PlayerClass
     registry.emplace<ColorComponent>(e, stats.color);
     registry.emplace<PlayerComponent>(e, speed, Vector2{ 1.0f, 0.0f }, 0.0f, 0.0f, stats.damage, stats.projectiles, 0.0f, player_class, attack_cd);
     registry.emplace<HealthComponent>(e, max_hp, max_hp);
+    registry.emplace<ArmorComponent>(e, stats.armor, stats.armor);
     return e;
 }
 
 entt::entity SpawnChaser(entt::registry& registry, Vector2 position) {
+    static const CharacterId chaser_sprites[6] = { 
+        CharacterId::ORC, CharacterId::SKELETON, CharacterId::ELITE_ORC,
+        CharacterId::ORC_RIDER, CharacterId::WEREBEAR, CharacterId::WEREWOLF
+    };
+    CharacterId sprite = chaser_sprites[GetRandomValue(0, 5)];
     entt::entity e = registry.create();
 
     registry.emplace<TransformComponent>(e, position);
@@ -311,6 +326,8 @@ entt::entity SpawnChaser(entt::registry& registry, Vector2 position) {
     registry.emplace<ChaserComponent>(e, CHASER_SPEED);
     registry.emplace<EnemyComponent>(e);
     registry.emplace<HealthComponent>(e, CHASER_HP, CHASER_HP);
+    AnimationComponent& anim = registry.emplace<AnimationComponent>(e, sprite);
+    anim.scale = 3.0f;
 
     return e;
 }
@@ -327,6 +344,9 @@ entt::entity SpawnSplitter(entt::registry& registry, Vector2 position) {
     registry.emplace<HealthComponent>(e, SPLITTER_HP, SPLITTER_HP);
     registry.emplace<SplitOnDestroyComponent>(e, SPLITTER_PIECES);
 
+    AnimationComponent& anim = registry.emplace<AnimationComponent>(e, CharacterId::SLIME);
+    anim.scale = 4.2f;
+
     return e;
 }
 
@@ -340,11 +360,16 @@ entt::entity SpawnMiniSplitter(entt::registry& registry, Vector2 position) {
     registry.emplace<ChaserComponent>(e, MINI_SPEED);
     registry.emplace<EnemyComponent>(e);
     registry.emplace<HealthComponent>(e, MINI_HP, MINI_HP);
-
+    AnimationComponent& anim = registry.emplace<AnimationComponent>(e, CharacterId::SLIME);
+    anim.scale = 2.0f;
     return e;
 }
 
 entt::entity SpawnWizard(entt::registry& registry, Vector2 position) {
+    static const CharacterId wizard_sprites[2] = {
+        CharacterId::NECROMANCER, CharacterId::SKELETON_ARCHER 
+    };
+    CharacterId sprite = wizard_sprites[GetRandomValue(0, 1)];
     entt::entity e = registry.create();
 
     registry.emplace<TransformComponent>(e, position);
@@ -354,7 +379,8 @@ entt::entity SpawnWizard(entt::registry& registry, Vector2 position) {
     registry.emplace<EnemyComponent>(e);
     registry.emplace<HealthComponent>(e, WIZARD_HP, WIZARD_HP);
     registry.emplace<WizardComponent>(e, RandomFloat(0.5f, WIZARD_SHOOT_COOLDOWN));
-
+    AnimationComponent& anim = registry.emplace<AnimationComponent>(e, sprite);
+    anim.scale = 3.0f;
     return e;
 }
 
@@ -380,6 +406,8 @@ entt::entity SpawnBoss(entt::registry& registry, Vector2 position) {
     registry.emplace<ChaserComponent>(e, BOSS_SPEED);
     registry.emplace<EnemyComponent>(e);
     registry.emplace<HealthComponent>(e, BOSS_HP, BOSS_HP);
+    AnimationComponent& anim = registry.emplace<AnimationComponent>(e, CharacterId::LANCER);
+    anim.scale = 7.0f;
 
     return e;
 }
@@ -410,7 +438,32 @@ entt::entity SpawnEnemyBullet(entt::registry& registry, Vector2 position, Vector
     return e;
 }
 
-void UpdateAnimations(entt::registry& registry, const SpriteAssetBank& bank, float delta_time) {
+//Animation Helpers
+void SetAnimState(AnimationComponent& anim, AnimState next) {
+    anim.state = next;
+    anim.frame = 0;
+    anim.timer = 0.0f;
+    anim.finished = false;
+}
+
+void AdvanceFrame(AnimationComponent& anim, const SpriteAssetBank& bank, float delta_time) {
+    const AnimStrip& strip = bank.GetCharacter(anim.character).Get(anim.state);
+    if (!strip.loaded || strip.frameCount <= 0 || strip.fps <= 0.0f) {
+        anim.finished = true;
+        return;
+    }
+
+    anim.timer += delta_time;
+    float frame_time = 1.0f / strip.fps;
+    while (anim.timer >= frame_time) {
+        anim.timer -= frame_time;
+        if (anim.frame + 1 < strip.frameCount) anim.frame++;
+        else if (strip.loop) anim.frame = 0;
+        else anim.finished = true;
+    }
+}
+
+void UpdatePlayerAnimations(entt::registry& registry, const SpriteAssetBank& bank, float delta_time) {
     auto view = registry.view<AnimationComponent, PlayerComponent, VelocityComponent>();
     for (auto e : view) {
         AnimationComponent& anim = registry.get<AnimationComponent>(e);
@@ -425,19 +478,13 @@ void UpdateAnimations(entt::registry& registry, const SpriteAssetBank& bank, flo
 
         if (player.is_dead) {
             if (anim.state != AnimState::DEATH) {
-                anim.state = AnimState::DEATH;
-                anim.frame = 0;
-                anim.timer = 0.0f;
-                anim.finished = false;
+                SetAnimState(anim, AnimState::DEATH);
             }
             player.just_hurt = false;
             player.just_attacked = false;
         }
         else if (player.just_hurt) {
-            anim.state = AnimState::HURT;
-            anim.frame = 0;
-            anim.timer = 0.0f;
-            anim.finished = false;
+            SetAnimState(anim, AnimState::HURT);
             player.just_hurt = false;
             player.just_attacked = false;
         }
@@ -446,34 +493,18 @@ void UpdateAnimations(entt::registry& registry, const SpriteAssetBank& bank, flo
 
             if (!hurt_playing) {
                 if (player.just_attacked) {
-                    anim.state = AnimState::ATTACK01;
-                    anim.frame = 0;
-                    anim.timer = 0.0f;
-                    anim.finished = false;
+                    SetAnimState(anim, AnimState::ATTACK01);
                     player.just_attacked = false;
                 } else if (anim.state != AnimState::ATTACK01 || anim.finished) {
                     AnimState wanted = (Vector2Length(vel) > 0.0f) ? AnimState::WALK : AnimState::IDLE;
                     if (wanted != anim.state) {
-                        anim.state = wanted;
-                        anim.frame = 0;
-                        anim.timer = 0.0f;
-                        anim.finished = false;
+                        SetAnimState(anim, wanted);
                     }
                 }
             }
         }
-        
-        const AnimStrip& strip = bank.GetCharacter(anim.character).Get(anim.state);
-        if (strip.frameCount <= 0 || strip.fps <= 0.0f) continue;
 
-        anim.timer += delta_time;
-        float frame_time = 1.0f / strip.fps;
-        while (anim.timer >= frame_time) {
-            anim.timer -= frame_time;
-            if (anim.frame + 1 < strip.frameCount) anim.frame++;
-            else if (strip.loop) anim.frame = 0;
-            else anim.finished = true;
-        }
+        AdvanceFrame(anim, bank, delta_time);
     }
 }
 
@@ -495,12 +526,81 @@ bool FindNearestPlayer(entt::registry& registry, Vector2 from, Vector2& result) 
     return found;
 }
 
-void HurtPlayer(entt::registry& registry, entt::entity player_entity, int damage) {
+void UpdateEnemyAnimations(entt::registry& registry, const SpriteAssetBank& bank, float delta_time) {
+    auto view = registry.view<AnimationComponent, EnemyComponent, VelocityComponent, TransformComponent>();
+    for (auto e : view) {
+        AnimationComponent& anim = registry.get<AnimationComponent>(e);
+        EnemyComponent& enemy = registry.get<EnemyComponent>(e);
+        Vector2 vel = registry.get<VelocityComponent>(e).velocity;
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+
+        if (!enemy.is_dead) {
+            if (enemy.just_attacked) {
+                Vector2 target;
+                if (FindNearestPlayer(registry, pos, target)) {
+                    anim.facing_left = (target.x < pos.x);
+                }
+            } else if (vel.x < -0.01f) {
+                anim.facing_left = true;
+            } else if (vel.x > 0.01f) {
+                anim.facing_left = false;
+            } else {
+                Vector2 target;
+                if (FindNearestPlayer(registry, pos, target)) {
+                    anim.facing_left = (target.x < pos.x);
+                }
+            }
+        }
+
+        if (enemy.is_dead) {
+            if (anim.state != AnimState::DEATH) {
+                SetAnimState(anim, AnimState::DEATH);
+            }
+            enemy.just_hurt = false;
+            enemy.just_attacked = false;
+        } else if (enemy.just_hurt) {
+            SetAnimState(anim, AnimState::HURT);
+            enemy.just_hurt = false;
+            enemy.just_attacked = false;
+        } else {
+            bool hurt_playing = (anim.state == AnimState::HURT) && !anim.finished;
+            if (!hurt_playing) {
+                if (enemy.just_attacked) {
+                    SetAnimState(anim, AnimState::ATTACK01);
+                    enemy.just_attacked = false;
+                } else if (anim.state != AnimState::ATTACK01 || anim.finished) {
+                    AnimState wanted = (Vector2Length(vel) > 1.0f) ? AnimState::WALK : AnimState::IDLE;
+                    if (wanted != anim.state) {
+                        SetAnimState(anim, wanted);
+                    }
+                }
+            }
+        }
+        AdvanceFrame(anim, bank, delta_time);
+
+        if (enemy.is_dead && anim.state == AnimState::DEATH && anim.finished) {
+            registry.emplace_or_replace<DestroyComponent>(e);
+        }
+    }
+}
+
+
+bool HurtPlayer(entt::registry& registry, entt::entity player_entity, int damage) {
     PlayerComponent& player = registry.get<PlayerComponent>(player_entity);
-    if (player.is_dead || player.invincible_timer > 0.0f) return;
+    if (player.is_dead || player.invincible_timer > 0.0f) return false;
+
+    int remaining_damage = damage;
+    if (registry.all_of<ArmorComponent>(player_entity)) {
+        ArmorComponent& armor = registry.get<ArmorComponent>(player_entity);
+        if (armor.armor > 0) {
+            int absorbed = std::min(armor.armor, remaining_damage);
+            armor.armor -= absorbed;
+            remaining_damage -= absorbed;
+        }
+    }
 
     HealthComponent& health = registry.get<HealthComponent>(player_entity);
-    health.hp -= damage;
+    health.hp -= remaining_damage;
 
     if (health.hp <= 0) {
         health.hp = 0;
@@ -509,6 +609,28 @@ void HurtPlayer(entt::registry& registry, entt::entity player_entity, int damage
     } else {
         player.invincible_timer = INVINCIBLE_TIME;
         player.just_hurt = true;
+    }
+    return true;
+}
+
+void HurtEnemy(entt::registry& registry, entt::entity enemy_entity, int damage) {
+    EnemyComponent& enemy = registry.get<EnemyComponent>(enemy_entity);
+    if (enemy.is_dead) return;
+
+    HealthComponent& health = registry.get<HealthComponent>(enemy_entity);
+    health.hp -= damage;
+
+    if (health.hp <= 0) {
+        health.hp = 0;
+        enemy.is_dead = true;
+        if (registry.all_of<VelocityComponent>(enemy_entity)) {
+            registry.get<VelocityComponent>(enemy_entity).velocity = Vector2Zero();
+        }
+        if (!registry.all_of<AnimationComponent>(enemy_entity)) {
+            registry.emplace_or_replace<DestroyComponent>(enemy_entity);
+        }
+    } else {
+        enemy.just_hurt = true;
     }
 }
 
@@ -919,17 +1041,13 @@ void PlayerMelee(entt::registry& registry, float delta_time, const GameSettings&
         Vector2 center = GetMeleeCenter(registry.get<TransformComponent>(p).position, player.facing);
 
         for (auto e : enemies) {
-            if (registry.all_of<DestroyComponent>(e)) continue; // Skip already destroyed enemies
+            if (registry.all_of<DestroyComponent>(e) || registry.get<EnemyComponent>(e).is_dead) continue; // Skip already destroyed enemies
             
             Vector2 enemy_pos = registry.get<TransformComponent>(e).position;
             float e_radius = registry.get<CircleComponent>(e).radius;
 
             if(CheckCollisionCircles(center, MELEE_RADIUS, enemy_pos, e_radius)) {
-                HealthComponent& health = registry.get<HealthComponent>(e);
-                health.hp -= player.damage;
-                if (health.hp <= 0) {
-                    registry.emplace_or_replace<DestroyComponent>(e);
-                }
+                HurtEnemy(registry, e, player.damage);
             }
         }
     }
@@ -1399,6 +1517,7 @@ void DrawFacing(entt::registry& registry) {
 void DrawHealth(entt::registry& registry) {
     auto view = registry.view<HealthComponent, TransformComponent, CircleComponent>(entt::exclude<PlayerComponent>);
     for (auto e : view) {
+        if (registry.all_of<EnemyComponent>(e) && registry.get<EnemyComponent>(e).is_dead) continue;
         const HealthComponent& health = registry.get<HealthComponent>(e);
         Vector2 pos = registry.get<TransformComponent>(e).position;
         float r = registry.get<CircleComponent>(e).radius;
@@ -1421,7 +1540,15 @@ void DrawHealth(entt::registry& registry) {
 
 void DrawSprites(entt::registry& registry, const SpriteAssetBank& bank) {
     auto view = registry.view<AnimationComponent, TransformComponent>();
+    std::vector<entt::entity> entities;
     for (auto e : view) {
+        entities.push_back(e);
+    }
+    std::sort(entities.begin(), entities.end(), [&](entt::entity a, entt::entity b) {
+        return registry.get<TransformComponent>(a).position.y < registry.get<TransformComponent>(b).position.y;
+    });
+
+    for (auto e : entities) {
         const AnimationComponent& anim = registry.get<AnimationComponent>(e);
         Vector2 pos = registry.get<TransformComponent>(e).position;
 
@@ -1553,6 +1680,10 @@ void ChaserMovement(entt::registry& registry) {
         VelocityComponent& v = registry.get<VelocityComponent>(c);
         ChaserComponent& chaser = registry.get<ChaserComponent>(c);
 
+        if (registry.all_of<EnemyComponent>(c) && registry.get<EnemyComponent>(c).is_dead) {
+            v.velocity = Vector2Zero();
+            continue;
+        }
         Vector2 target;
         if (!FindNearestPlayer(registry, t.position, target) || Vector2Distance(t.position, target) < 1.0f) {
             v.velocity = Vector2Zero();
@@ -1569,6 +1700,10 @@ void WizardMovement(entt::registry& registry) {
     for (auto w : wizards) {
         TransformComponent& t = registry.get<TransformComponent>(w);
         VelocityComponent& v = registry.get<VelocityComponent>(w);
+        if (registry.all_of<EnemyComponent>(w) && registry.get<EnemyComponent>(w).is_dead) {
+            v.velocity = Vector2Zero();
+            continue;
+        }
 
         Vector2 target;
         if (!FindNearestPlayer(registry, t.position, target)) {
@@ -1593,6 +1728,8 @@ void WizardShoot(entt::registry& registry, float delta_time) {
     auto wizards = registry.view<WizardComponent>();
 
     for (auto w : wizards) {
+        if (registry.all_of<EnemyComponent>(w) && registry.get<EnemyComponent>(w).is_dead) continue;
+
         WizardComponent& wizard = registry.get<WizardComponent>(w);
         wizard.shoot_timer -= delta_time;
         if (wizard.shoot_timer > 0.0f) continue;
@@ -1605,6 +1742,10 @@ void WizardShoot(entt::registry& registry, float delta_time) {
         Vector2 start = Vector2Add(pos, Vector2Scale(direction, WIZARD_RADIUS + WIZARD_BULLET_RADIUS));
         SpawnEnemyBullet(registry, start, direction);
 
+        if (registry.all_of<EnemyComponent>(w)) {
+            registry.get<EnemyComponent>(w).just_attacked = true;
+        }
+
         wizard.shoot_timer = WIZARD_SHOOT_COOLDOWN;
     }
 }
@@ -1612,24 +1753,19 @@ void WizardShoot(entt::registry& registry, float delta_time) {
 void BulletHitEnemy(entt::registry& registry) {
     auto bullets = registry.view<BulletComponent, TransformComponent, CircleComponent>();
     auto enemies = registry.view<EnemyComponent, HealthComponent, TransformComponent, CircleComponent>();
-
     for (auto b : bullets) {
         BulletComponent& bullet = registry.get<BulletComponent>(b);
         Vector2 b_pos = registry.get<TransformComponent>(b).position;
         float b_radius = registry.get<CircleComponent>(b).radius;
 
         for (auto e : enemies) {
+            if (registry.get<EnemyComponent>(e).is_dead) continue;
             Vector2 e_pos = registry.get<TransformComponent>(e).position;
             float e_radius = registry.get<CircleComponent>(e).radius;
 
             if (CheckCollisionCircles(b_pos, b_radius, e_pos, e_radius)) {
-                HealthComponent& health = registry.get<HealthComponent>(e);
-                health.hp -= bullet.damage;
-
+                HurtEnemy(registry, e, bullet.damage);
                 registry.emplace_or_replace<DestroyComponent>(b);
-                if (health.hp <= 0) {
-                    registry.emplace_or_replace<DestroyComponent>(e);
-                }
                 break;
             }
         }
@@ -1646,17 +1782,21 @@ void UpdateInvincibility(entt::registry& registry, float delta_time) {
 void EnemyTouchPlayer(entt::registry& registry) {
     auto players = registry.view<PlayerComponent, TransformComponent, CircleComponent>();
     auto enemies = registry.view<EnemyComponent, TransformComponent, CircleComponent>();
-
     for (auto p : players) {
         Vector2 p_pos = registry.get<TransformComponent>(p).position;
         float p_radius = registry.get<CircleComponent>(p).radius;
 
         for (auto e : enemies) {
+            EnemyComponent& enemy = registry.get<EnemyComponent>(e);
+            if (enemy.is_dead) continue;
+
             Vector2 e_pos = registry.get<TransformComponent>(e).position;
             float e_radius = registry.get<CircleComponent>(e).radius;
 
             if (CheckCollisionCircles(p_pos, p_radius, e_pos, e_radius)) {
-                HurtPlayer(registry, p, 1);
+                if (HurtPlayer(registry, p, 1)) {
+                    enemy.just_attacked = true;
+                }
                 break;
             }
         }
@@ -1772,7 +1912,15 @@ void SyncHudFromGame(entt::registry& registry, const StageState& stage, PlayerHu
     auto players = registry.view<PlayerComponent, HealthComponent>();
     if (players.begin() != players.end()) {
         auto p = *players.begin();
-        hud.state.hp = static_cast<float>(registry.get<HealthComponent>(p).hp);
+        const HealthComponent& health = registry.get<HealthComponent>(p);
+        hud.state.hp = static_cast<float>(health.hp);
+        hud.state.maxHp = static_cast<float>(health.max_hp);
+
+        if (registry.all_of<ArmorComponent>(p)) {
+            const ArmorComponent& armor = registry.get<ArmorComponent>(p);
+            hud.state.armor = static_cast<float>(armor.armor);
+            hud.state.maxArmor = static_cast<float>(armor.max_armor);
+        }
 
         float boost = registry.get<PlayerComponent>(p).speed_boost_timer;
         if (boost > 0.0f) {
@@ -1788,6 +1936,7 @@ void SyncHudFromGame(entt::registry& registry, const StageState& stage, PlayerHu
         }
     } else {
         hud.state.hp = 0.0f;
+        hud.state.armor = 0.0f;
         hud.RemoveStatusEffect("speed_buff");
     }
 }
@@ -2081,12 +2230,13 @@ int main() {
         EnemyBulletHitPlayer(registry);
         PickupPowerups(registry);   // ADDED
         SelfDestruct(registry, delta_time);
+        UpdatePlayerAnimations(registry, sprites, delta_time);
+        UpdateEnemyAnimations(registry, sprites, delta_time);
         for (auto e : registry.view<DestroyComponent, EnemyComponent>()) {
             (void)e;
             hud.state.score += 100;
         }
         Destroy(registry);
-        UpdateAnimations(registry, sprites, delta_time);
         SyncHudFromGame(registry, stage, hud);
         if (IsPlayerAlive(registry) && !stage.won) {
             hud.Update(delta_time);
