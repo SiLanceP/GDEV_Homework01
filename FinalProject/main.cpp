@@ -198,7 +198,7 @@ struct GameAudio {
         player_attack = LoadSound("Game Assets/Game SFX/player_attack.wav");
         player_hit = LoadSound("Game Assets/Game SFX/player_hit.wav");
         Enemy_hit = LoadSound("Game Assets/Game SFX/Enemy_hurt_and_death.wav");
-        game_over = LoadSound("Game Assets/Game SFX/Game_Over.wav");
+        game_over = LoadSound("Game Assets/Game SFX/Game_over.wav");
     }
     void play(const Sound& s) const {
         if(IsSoundValid(s)) {
