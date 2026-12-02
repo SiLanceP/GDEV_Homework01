@@ -84,6 +84,9 @@ const float POWERUP_LIFETIME = 20.0f;
 // MELEE ATTACK SETTINGS
 const float MELEE_RANGE = 55.0f;
 const float MELEE_RADIUS = 45.0f;
+const float WIDE_SWING_STEP = 12.0f;
+const float MAX_MELEE_RADIUS = 100.0f;
+const int DEFLECT_STAGE = 4;
 
 // ARENA / MAP SETTINGS
 const float MAP_SCALE = 4.0f;
@@ -102,7 +105,7 @@ const float SPAWN_CAMERA_MARGIN = 32.0f;
 // RICOCHET SETTINGS
 const int RICOCHET_STAGE = 4;
 const int RICOCHET_BOUNCES = 2;
-const float RICOCHET_LIFETIME = 10.0f;
+const float RICOCHET_LIFETIME = 5.0f;
 const float RICOCHET_WALL_ELASTICITY = 1.0f;   // lower = loses speed
 
 // DIFFICULTY / SCALING SETTINGS
@@ -268,6 +271,8 @@ struct PlayerComponent {
     bool just_hurt = false; //hit animation
     bool is_dead = false; //death animation
     bool has_ricochet = false;
+    float melee_radius = MELEE_RADIUS;
+    bool has_deflect = false;
 };
 
 struct HealthComponent {
@@ -1065,9 +1070,29 @@ Vector2 GetMeleeCenter(Vector2 player_pos, Vector2 facing) {
     return Vector2Add(player_pos, Vector2Scale(facing, MELEE_RANGE));
 }
 
+bool FindNearestEnemyPos(entt::registry& registry, Vector2 from, Vector2& result) {
+    bool found = false;
+    float best_distance = 0.0f;
+
+    auto enemies = registry.view<EnemyComponent, TransformComponent>();
+    for (auto e : enemies) {
+        if (registry.all_of<DestroyComponent>(e)) continue;
+        Vector2 pos = registry.get<TransformComponent>(e).position;
+        float d = Vector2Distance(from, pos);
+        if (!found || d < best_distance) {
+            found = true;
+            best_distance = d;
+            result = pos;
+        }
+    }
+    return found;
+}
+
 void PlayerMelee(entt::registry& registry, float delta_time, const GameSettings& settings) {
     auto players = registry.view<PlayerComponent, TransformComponent>();
     auto enemies = registry.view<EnemyComponent, TransformComponent, HealthComponent, CircleComponent>();
+    auto enemy_bullets = registry.view<EnemyBulletComponent, TransformComponent, CircleComponent>();
+    
 
     for (auto p : players) {
         PlayerComponent& player = registry.get<PlayerComponent>(p);
@@ -1082,13 +1107,38 @@ void PlayerMelee(entt::registry& registry, float delta_time, const GameSettings&
         Vector2 center = GetMeleeCenter(registry.get<TransformComponent>(p).position, player.facing);
 
         for (auto e : enemies) {
-            if (registry.all_of<DestroyComponent>(e) || registry.get<EnemyComponent>(e).is_dead) continue; // Skip already destroyed enemies
+            if (registry.all_of<DestroyComponent>(e) || registry.get<EnemyComponent>(e).is_dead) continue;
             
             Vector2 enemy_pos = registry.get<TransformComponent>(e).position;
             float e_radius = registry.get<CircleComponent>(e).radius;
 
-            if(CheckCollisionCircles(center, MELEE_RADIUS, enemy_pos, e_radius)) {
+            if(CheckCollisionCircles(center, player.melee_radius, enemy_pos, e_radius)) {
                 HurtEnemy(registry, e, player.damage);
+            }
+        }
+        if (player.has_deflect) {
+            std::vector<entt::entity> to_deflect;
+            for (auto b : enemy_bullets) {
+                Vector2 b_pos = registry.get<TransformComponent>(b).position;
+                float b_radius = registry.get<CircleComponent>(b).radius;
+                if (CheckCollisionCircles(center, player.melee_radius, b_pos, b_radius)) {
+                    to_deflect.push_back(b);
+                }
+            }
+
+            for (auto b : to_deflect) {
+                Vector2 b_pos = registry.get<TransformComponent>(b).position;
+                Vector2 direction = player.facing;
+                Vector2 target;
+                if (FindNearestEnemyPos(registry, b_pos, target)) {
+                    direction = Vector2Normalize(Vector2Subtract(target, b_pos));
+                }
+
+                registry.remove<EnemyBulletComponent>(b);
+                if (registry.all_of<CurveComponent>(b)) registry.remove<CurveComponent>(b);
+                registry.emplace<BulletComponent>(b, player.damage);
+                registry.get<VelocityComponent>(b).velocity = Vector2Scale(direction, BULLET_SPEED);
+                registry.get<SelfDestructComponent>(b).time_left = BULLET_LIFETIME;
             }
         }
     }
@@ -1102,7 +1152,7 @@ void DrawMeleeHitbox(entt::registry& registry) {
         const AnimationComponent& anim = registry.get<AnimationComponent>(e);
         if (p.player_class != KNIGHT || anim.state != AnimState::ATTACK01) continue;
         Vector2 center = GetMeleeCenter(registry.get<TransformComponent>(e).position, p.facing);
-        DrawCircleLinesV(center, MELEE_RADIUS, RED);
+        DrawCircleLinesV(center, p.melee_radius, RED);
     }
 }
 
@@ -1987,6 +2037,18 @@ void DrawPowerupInfo(entt::registry& registry) {
     }
 }
 
+void ClearAllBullets(entt::registry& registry) {
+    auto player_bullets = registry.view<BulletComponent>();
+    for (auto e : player_bullets) {
+        registry.emplace_or_replace<DestroyComponent>(e);
+    }
+
+    auto enemy_bullets = registry.view<EnemyBulletComponent>();
+    for (auto e : enemy_bullets) {
+        registry.emplace_or_replace<DestroyComponent>(e);
+    }
+}
+
 void Destroy(entt::registry& registry) {
     std::vector<entt::entity> to_destroy;
     auto view = registry.view<DestroyComponent>();
@@ -2106,7 +2168,7 @@ GameState DrawPauseMenu(entt::registry& registry, const SpriteAssetBank& sprites
     return next;
 }
 
-enum UpgradeId { UPGRADE_BULLETS, UPGRADE_DAMAGE, UPGRADE_POTION, UPGRADE_ATTACK_SPEED, UPGRADE_RICOCHET };
+enum UpgradeId { UPGRADE_BULLETS, UPGRADE_DAMAGE, UPGRADE_POTION, UPGRADE_ATTACK_SPEED, UPGRADE_RICOCHET, UPGRADE_WIDE_SWING, UPGRADE_DEFLECT };
 
 struct UpgradeOption {
     UpgradeId id;
@@ -2119,6 +2181,10 @@ void BuildUpgradeOptions(PlayerClass player_class, int stage_number, UpgradeOpti
         options[0] = UpgradeOption{ UPGRADE_RICOCHET, "Ricochet Arrows", "Arrows bounce to\nthe next enemy" };
     } else if (player_class == ARCHER) {
         options[0] = UpgradeOption{ UPGRADE_BULLETS, "+1 Arrow", "Fire one more arrow\nper shot" };
+    } else if (stage_number == DEFLECT_STAGE) {
+        options[0] = UpgradeOption{ UPGRADE_DEFLECT, "Deflect", "Your swing sends enemy\nbullets back at them" };
+    } else if (stage_number % 2 == 1) {
+        options[0] = UpgradeOption{ UPGRADE_WIDE_SWING, "Wider Swing", "Your swing covers\na bigger area" };
     } else {
         options[0] = UpgradeOption{ UPGRADE_DAMAGE, "+1 Damage", "Your swing hits\nharder" };
     }
@@ -2138,7 +2204,9 @@ void ApplyUpgrade(entt::registry& registry, UpgradeId id) {
             case UPGRADE_DAMAGE:       p.damage += 1; break;
             case UPGRADE_POTION:       health.hp = health.max_hp; break;
             case UPGRADE_ATTACK_SPEED: p.attack_cooldown = std::max(MIN_ATTACK_COOLDOWN, p.attack_cooldown * ATTACK_SPEED_STEP); break;
-            case UPGRADE_RICOCHET:     p.has_ricochet = true;
+            case UPGRADE_RICOCHET:     p.has_ricochet = true; break;
+            case UPGRADE_WIDE_SWING:   p.melee_radius = std::min(MAX_MELEE_RADIUS, p.melee_radius + WIDE_SWING_STEP); break;
+            case UPGRADE_DEFLECT:      p.has_deflect = true; break;
         }
     }
 }
@@ -2409,10 +2477,11 @@ int main() {
         }
 
         UpdateStage(registry, stage, arena, camera, delta_time);
-            if (stage.upgrade_pending) {
-                BuildUpgradeOptions(chosen_class, stage.number, upgrade_options);
-                state = STATE_UPGRADE;
-            }
+        if (stage.upgrade_pending) {
+            ClearAllBullets(registry);
+            BuildUpgradeOptions(chosen_class, stage.number, upgrade_options);
+            state = STATE_UPGRADE;
+        }
         PlayerMovement(registry, delta_time, settings);
         PlayerAim(registry, camera);
         PlayerShoot(registry, delta_time, settings);
@@ -2430,7 +2499,7 @@ int main() {
         UpdateInvincibility(registry, delta_time);
         EnemyTouchPlayer(registry);
         EnemyBulletHitPlayer(registry);
-        PickupPowerups(registry);   // ADDED
+        PickupPowerups(registry);
         SelfDestruct(registry, delta_time);
         UpdatePlayerAnimations(registry, sprites, delta_time);
         UpdateEnemyAnimations(registry, sprites, delta_time);
