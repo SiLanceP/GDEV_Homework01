@@ -12,58 +12,103 @@
 #include "player_hud.hpp" //separate hud file just for HUD
 #include "sprite_assets.hpp" //separte file just for sprite assets (handled the tedious animation and cutting of the sprite sheets)
 
+// WINDOW SETTINGS
 const int WINDOW_WIDTH = 1280;
 const int WINDOW_HEIGHT = 720;
-const float FPS = 60;
+const float FPS = 60.0f;
+
+// PLAYER SETTINGS
 const float PLAYER_SPEED = 300.0f;
 const float PLAYER_RADIUS = 20.0f;
-const float CHASER_SPEED = 80.0f;
-const float CHASER_RADIUS = 18.0f;
-const int CHASER_HP = 3;
-const float INVINCIBLE_TIME = 1.0f; //player gets i-frames after getting hit
-const float SHOOT_COOLDOWN = 0.25f; 
+const float INVINCIBLE_TIME = 1.0f;
+
+// PLAYER ATTACK SETTINGS
+const float SHOOT_COOLDOWN = 0.25f;
 const float BULLET_SPEED = 1500.0f;
 const float BULLET_RADIUS = 6.0f;
 const float BULLET_LIFETIME = 1.5f;
 const float ARROW_SCALE = 2.5f;
 const float SPREAD_ANGLE = 0.2f;
+
+// CHASER ENEMY SETTINGS
+const float CHASER_SPEED = 80.0f;
+const float CHASER_RADIUS = 18.0f;
+const int CHASER_HP = 3;
+
+// SPLITTER ENEMY SETTINGS
 const float SPLITTER_SPEED = 90.0f;
 const float SPLITTER_RADIUS = 30.0f;
 const int SPLITTER_HP = 3;
 const int SPLITTER_PIECES = 3;
+
+// MINI ENEMY SETTINGS
 const float MINI_SPEED = 150.0f;
 const float MINI_RADIUS = 12.0f;
 const int MINI_HP = 1;
+
+// WIZARD ENEMY SETTINGS
 const float WIZARD_SPEED = 90.0f;
 const float WIZARD_RADIUS = 20.0f;
 const int WIZARD_HP = 2;
 const float WIZARD_KEEP_DISTANCE = 350.0f;
 const float WIZARD_DISTANCE_MARGIN = 50.0f;
+
+// Wizard projectile settings
 const float WIZARD_SHOOT_COOLDOWN = 2.0f;
 const float WIZARD_BULLET_SPEED = 250.0f;
 const float WIZARD_BULLET_RADIUS = 8.0f;
 const float WIZARD_BULLET_LIFETIME = 4.0f;
 const int WIZARD_BULLET_DAMAGE = 1;
+
+// BOSS SETTINGS
 const float BOSS_SPEED = 80.0f;
 const float BOSS_RADIUS = 70.0f;
 const int BOSS_HP = 40;
 const int BOSS_STAGE = 6;
+const float BOSS_SHOOT_COOLDOWN = 2.5f;
+const int BOSS_BULLET_COUNT = 14;
+const float BOSS_BULLET_TURN_SPEED = 1.2f;
+const float BOSS_SPIN_STEP = 0.25f;
+const int BOSS_COUNT = 2; 
+
+// STAGE / WAVE SETTINGS
 const float STAGE_SPAWN_INTERVAL = 1.5f;
 const float STAGE_BREAK_TIME = 3.0f;
+
+// POWER-UP SETTINGS
 const float SPEED_BOOST_MULTIPLIER = 1.6f;
 const float SPEED_BOOST_TIME = 5.0f;
 const float POWERUP_RADIUS = 20.0f;
 const float POWERUP_LIFETIME = 20.0f;
-const float MELEE_RANGE = 55.0f; //range of melee attacks
-const float MELEE_RADIUS = 45.0f; //hit circle 
-const float SPAWN_CAMERA_MARGIN = 32.0f; //extra buffer so enemies spawn off-screen of the player
-const float MAP_SCALE = 4.0f; //scales the map.png to something bigger and playable
+
+// MELEE ATTACK SETTINGS
+const float MELEE_RANGE = 55.0f;
+const float MELEE_RADIUS = 45.0f;
+
+// ARENA / MAP SETTINGS
+const float MAP_SCALE = 4.0f;
 const Color ARENA_VOID_COLOR = { 29, 28, 43, 255 };
+
+// Map wall boundaries (in pixels)
 const float MAP_WALL_LEFT_PX = 48.0f;
 const float MAP_WALL_RIGHT_PX = 48.0f;
 const float MAP_WALL_TOP_PX = 80.0f;
 const float MAP_WALL_BOTTOM_PX = 48.0f;
+
+// Camera and spawn boundaries
 const float MAP_CAMERA_MARGIN_PX = 32.0f;
+const float SPAWN_CAMERA_MARGIN = 32.0f;
+
+// RICOCHET SETTINGS
+const int RICOCHET_STAGE = 4;
+const int RICOCHET_BOUNCES = 2;
+const float RICOCHET_LIFETIME = 10.0f;
+const float RICOCHET_WALL_ELASTICITY = 1.0f;   // lower = loses speed
+
+// DIFFICULTY / SCALING SETTINGS
+const float ATTACK_SPEED_STEP = 0.85f;
+const float MIN_ATTACK_COOLDOWN = 0.12f;
+
 
 //g++ Main.cpp -o out -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
 
@@ -76,11 +121,11 @@ struct ClassStats {
     const char* passive;
     int hp;
     int armor;
-    int damage;             //damage of each bullet
-    int projectiles;        //bullets fired per shot
-    float hp_bonus; //knight passive
-    float speed_bonus; // movespeed for archer passive
-    float attack_cooldown; //to prevent animation looping when spamming the attack button
+    int damage;
+    int projectiles; 
+    float hp_bonus;
+    float speed_bonus;
+    float attack_cooldown;
     Color color;
 };
 
@@ -97,9 +142,10 @@ enum GameState {
     STATE_OPTIONS,
     STATE_PLAYING,
     STATE_PAUSED,
+    STATE_UPGRADE,
     STATE_NAME_ENTRY
 };
-// for options key binds
+
 enum InputAction {
     ACTION_UP,
     ACTION_DOWN,
@@ -117,7 +163,6 @@ const int LEADERBOARD_MAX = 10;
 const int NAME_MAX_LEN = 12;
 const float RUN_END_DELAY = 1.5f;
 
-//shared by all menu buttons
 Sound ui_click = {};
 
 struct GameSettings {
@@ -145,7 +190,7 @@ struct ArenaMap {
     float scale = MAP_SCALE;
     float world_width = (float)WINDOW_WIDTH;
     float world_height = (float)WINDOW_HEIGHT;
-    std::vector<Rectangle> walls; //invisible walls
+    std::vector<Rectangle> walls;
     Rectangle camera_bounds = { 0.0f, 0.0f, (float)WINDOW_WIDTH, (float)WINDOW_HEIGHT };
     Rectangle floor_bounds = { 0.0f, 0.0f, (float)WINDOW_WIDTH, (float)WINDOW_HEIGHT };
     bool show_wall_debug = false;
@@ -161,12 +206,14 @@ struct StageInfo {
 };
 
 const StageInfo STAGES[5] = {
-    { 4,       0,         0 },
-    { 6,       1,         0 },
-    { 6,       2,         1 },
-    { 8,       3,         2 },
-    { 10,      4,         3 },
+    { 6,       0,         0 },
+    { 8,       3,         0 },
+    { 10,       6,         3 },
+    { 12,       9,         6 },
+    { 14,      12,        9 },
 };
+
+const StageInfo BOSS_STAGE_MOBS = { 8, 3, 3 };
 
 struct StageState {
     int number = 1;
@@ -174,6 +221,7 @@ struct StageState {
     float spawn_timer = 0.0f;
     float break_timer = 0.0f;
     bool won = false;
+    bool upgrade_pending = false;
 };
 
 struct TransformComponent {
@@ -219,6 +267,7 @@ struct PlayerComponent {
     bool just_attacked = false; //for attack animations
     bool just_hurt = false; //hit animation
     bool is_dead = false; //death animation
+    bool has_ricochet = false;
 };
 
 struct HealthComponent {
@@ -241,16 +290,27 @@ struct EnemyBulletComponent {
     int damage;
 };
 
+struct BigWizardComponent {
+    float shoot_timer;
+    float spin_offset;
+};
+
+struct CurveComponent {
+    float turn_speed;
+};
+
 struct SpeedPowerupComponent {};
+
+struct RicochetComponent {};
 
 struct AnimationComponent {
     CharacterId character;
     AnimState state = AnimState::IDLE;
     int frame = 0;
     float timer = 0.0f;
-    bool finished = false; //turns to true a non-looping animation ended
-    bool facing_left = false; //for flipping the sprite when facing left
-    float scale = 3.0f; //scale of the sprite
+    bool finished = false;
+    bool facing_left = false;
+    float scale = 3.0f;
 };
 
 //RandomFloat helper
@@ -258,31 +318,11 @@ float RandomFloat(float min, float max) {
     return min + (max - min) * (GetRandomValue(0, 10000) / 10000.0f);
 }
 
-//can be used for Spawning enemy maybe
-/*
-entt::entity SpawnAsteroid(entt::registry& registry, Vector2 position) {
-    entt::entity e = registry.create();
-
-    registry.emplace<TransformComponent>(e, position);
-    registry.emplace<CircleComponent>(e, RandomFloat(20.0f,50.0f));
-
-    float direction = RandomFloat(0.0f, 2.0f * PI);
-    float speed = RandomFloat(50.0f, 250.0f);
-
-    registry.emplace<VelocityComponent>(e, Vector2{ cosf(direction) * speed, sinf(direction) * speed });
-
-    ColorComponent& color = registry.emplace<ColorComponent>(e, GRAY);
-    RandomCircleProperties(registry, e, color);
-
-    return e;
-}
-*/
-
 entt::entity SpawnPlayer(entt::registry& registry, Vector2 position, PlayerClass player_class, const SpriteAssetBank& sprites) {
     const ClassStats& stats = CLASS_STATS[player_class];
     entt::entity e = registry.create();
-    int max_hp = (int)ceilf(stats.hp * (1.0f + stats.hp_bonus)); // Apply HP bonus for Knight
-    float speed = PLAYER_SPEED * (1.0f + stats.speed_bonus); // Apply speed bonus for Archer
+    int max_hp = (int)ceilf(stats.hp * (1.0f + stats.hp_bonus));
+    float speed = PLAYER_SPEED * (1.0f + stats.speed_bonus);
     float attack_cd = stats.attack_cooldown;
     if (player_class == ARCHER) {
         const AnimStrip& atk = sprites.GetCharacter(CharacterId::ARCHER).Get(AnimState::ATTACK01);
@@ -376,11 +416,11 @@ entt::entity SpawnBoss(entt::registry& registry, Vector2 position) {
     registry.emplace<TransformComponent>(e, position);
     registry.emplace<VelocityComponent>(e, Vector2{ 0.0f, 0.0f });
     registry.emplace<CircleComponent>(e, BOSS_RADIUS);
-    registry.emplace<ColorComponent>(e, MAROON);
+    registry.emplace<ColorComponent>(e, DARKPURPLE);
     registry.emplace<ChaserComponent>(e, BOSS_SPEED);
     registry.emplace<EnemyComponent>(e);
     registry.emplace<HealthComponent>(e, BOSS_HP, BOSS_HP);
-
+    registry.emplace<BigWizardComponent>(e, RandomFloat(1.0f, BOSS_SHOOT_COOLDOWN), 0.0f);
     return e;
 }
 
@@ -417,7 +457,6 @@ void UpdateAnimations(entt::registry& registry, const SpriteAssetBank& bank, flo
         PlayerComponent& player = registry.get<PlayerComponent>(e);
         Vector2 vel = registry.get<VelocityComponent>(e).velocity;
 
-        //where the player is facing
         if (!player.is_dead) {
             if (player.facing.x < -0.01f) anim.facing_left = true;
             if (player.facing.x >  0.01f) anim.facing_left = false;
@@ -668,11 +707,10 @@ bool LoadArenaMap(ArenaMap& map, const std::string& image_path, int fallback_w =
     float margin = MAP_CAMERA_MARGIN_PX * map.scale;
     map.camera_bounds = { margin, margin, map.world_width - margin * 2.0f, map.world_height - margin * 2.0f };
 
-    //invisible walls to highlight walkable floor for the map
-    map.walls.push_back(Rectangle{ 0.0f, 0.0f, map.world_width, top });                       //top wall
-    map.walls.push_back(Rectangle{ 0.0f, bottom, map.world_width, map.world_height - bottom }); //bottom wall
-    map.walls.push_back(Rectangle{ 0.0f, 0.0f, left, map.world_height });                     //left wall
-    map.walls.push_back(Rectangle{ right, 0.0f, map.world_width - right, map.world_height }); //right wall
+    map.walls.push_back(Rectangle{ 0.0f, 0.0f, map.world_width, top });
+    map.walls.push_back(Rectangle{ 0.0f, bottom, map.world_width, map.world_height - bottom });
+    map.walls.push_back(Rectangle{ 0.0f, 0.0f, left, map.world_height });
+    map.walls.push_back(Rectangle{ right, 0.0f, map.world_width - right, map.world_height });
 
     map.loaded = true;
     return true;
@@ -772,7 +810,6 @@ void ResolveCircleMapCollision(const ArenaMap& map, Vector2& pos, float radius, 
         }
     }
 
-    //keep entity inside the walkable floor even if pushed deep into a wall
     float min_x = map.floor_bounds.x + radius;
     float max_x = map.floor_bounds.x + map.floor_bounds.width - radius;
     float min_y = map.floor_bounds.y + radius;
@@ -812,7 +849,6 @@ Vector2 FindOffscreenSpawnPos(const ArenaMap& map, const Camera2D& camera, float
         }
     }
 
-    //fallback: farthest valid corner or edge midpoint of the walkable floor
     float mid_x = (min_x + max_x) * 0.5f;
     float mid_y = (min_y + max_y) * 0.5f;
     Vector2 candidates[8] = {
@@ -889,10 +925,14 @@ void PlayerShoot(entt::registry& registry, float delta_time, const GameSettings&
                 float offset = (i - (p.projectile_count - 1) / 2.0f) * SPREAD_ANGLE;
                 Vector2 direction = Vector2Rotate(p.facing, offset);
                 Vector2 start = Vector2Add(pos, Vector2Scale(direction, PLAYER_RADIUS + BULLET_RADIUS));
-                SpawnBullet(registry, start, direction, p.damage);
+                entt::entity arrow = SpawnBullet(registry, start, direction, p.damage);
+                if (p.has_ricochet) {
+                    registry.emplace<RicochetComponent>(arrow);
+                    registry.get<SelfDestructComponent>(arrow).time_left = RICOCHET_LIFETIME;
+                }
             }
             p.shoot_timer = p.attack_cooldown;
-            p.just_attacked = true; // Set just_attacked to true when shooting
+            p.just_attacked = true;
         }
     }
 }
@@ -966,15 +1006,54 @@ void ResolveArenaCollisions(entt::registry& registry, const ArenaMap& map) {
     }
 }
 
+void ReflectOffMap(const ArenaMap& map, Vector2& pos, Vector2& vel, float radius) {
+    for (const Rectangle& wall : map.walls) {
+        float cx = Clamp(pos.x, wall.x, wall.x + wall.width);
+        float cy = Clamp(pos.y, wall.y, wall.y + wall.height);
+        float dx = pos.x - cx;
+        float dy = pos.y - cy;
+        float dist_sq = dx * dx + dy * dy;
+        if (dist_sq >= radius * radius) continue;   // not touching this wall
+
+        Vector2 normal;
+        if (dist_sq > 0.0001f) {
+            float dist = sqrtf(dist_sq);
+            normal = { dx / dist, dy / dist };
+            pos.x += normal.x * (radius - dist);
+            pos.y += normal.y * (radius - dist);
+        } else {
+            float d_left = pos.x - wall.x;
+            float d_right = wall.x + wall.width - pos.x;
+            float d_top = pos.y - wall.y;
+            float d_bottom = wall.y + wall.height - pos.y;
+            float nearest = std::min(std::min(d_left, d_right), std::min(d_top, d_bottom));
+
+            if (nearest == d_left)       { normal = { -1.0f, 0.0f }; pos.x = wall.x - radius; }
+            else if (nearest == d_right) { normal = { 1.0f, 0.0f };  pos.x = wall.x + wall.width + radius; }
+            else if (nearest == d_top)   { normal = { 0.0f, -1.0f }; pos.y = wall.y - radius; }
+            else                         { normal = { 0.0f, 1.0f };  pos.y = wall.y + wall.height + radius; }
+        }
+
+        float velocity_along_normal = Vector2DotProduct(vel, normal);
+        if (velocity_along_normal < 0.0f) {
+            vel = Vector2Subtract(vel, Vector2Scale(normal, (1.0f + RICOCHET_WALL_ELASTICITY) * velocity_along_normal));
+        }
+    }
+}
+
 void DestroyBulletsOnWalls(entt::registry& registry, const ArenaMap& map) {
     if (!map.loaded) return;
 
     auto player_bullets = registry.view<BulletComponent, TransformComponent, CircleComponent>();
     for (auto b : player_bullets) {
-        Vector2 pos = registry.get<TransformComponent>(b).position;
+        TransformComponent& t = registry.get<TransformComponent>(b);
         float r = registry.get<CircleComponent>(b).radius;
-        if (CollidesWithMap(map, pos, r, WINDOW_WIDTH, WINDOW_HEIGHT)) {
-            registry.emplace_or_replace<DestroyComponent>(b);
+        if (CollidesWithMap(map, t.position, r, WINDOW_WIDTH, WINDOW_HEIGHT)) {
+            if (registry.all_of<RicochetComponent>(b)) {
+                ReflectOffMap(map, t.position, registry.get<VelocityComponent>(b).velocity, r);
+            } else {
+                registry.emplace_or_replace<DestroyComponent>(b);
+            }
         }
     }
 
@@ -1030,9 +1109,8 @@ void DrawPixelButton(Rectangle rect, const char* label, int fontSize, bool hover
     int y = (int)rect.y + (pressed ? 2 : 0);
     int w = (int)rect.width;
     int h = (int)rect.height;
-    int p = 4; //pixel block size
+    int p = 4;
 
-    //outline
     DrawRectangle(x + 4 * p, y,         w - 8 * p, h,         BLACK);
     DrawRectangle(x + 2 * p, y + p,     w - 4 * p, h - 2 * p, BLACK);
     DrawRectangle(x + p,     y + 2 * p, w - 2 * p, h - 4 * p, BLACK);
@@ -1048,7 +1126,6 @@ void DrawPixelButton(Rectangle rect, const char* label, int fontSize, bool hover
     DrawRectangle(x + 4 * p, y + p,         w - 8 * p, p, highlight);
     DrawRectangle(x + 4 * p, y + h - 2 * p, w - 8 * p, p, shadow);
 
-    //Center label
     int textW = MeasureText(label, fontSize);
     DrawText(label, x + (w - textW) / 2, y + (h - fontSize) / 2, fontSize, BLACK);
 }
@@ -1459,11 +1536,12 @@ void StartStage(entt::registry& registry, StageState& stage, const ArenaMap& map
     }
 
     if (stage.number == BOSS_STAGE) {
-        SpawnBoss(registry, FindOffscreenSpawnPos(map, camera, BOSS_RADIUS));
-        return;
+        for (int i = 0; i < BOSS_COUNT; i++) {
+            SpawnBoss(registry, FindOffscreenSpawnPos(map, camera, BOSS_RADIUS));
+        }
     }
 
-    const StageInfo& info = STAGES[stage.number - 1];
+    const StageInfo& info = (stage.number == BOSS_STAGE) ? BOSS_STAGE_MOBS : STAGES[stage.number - 1];
     for (int i = 0; i < info.chasers; i++)   stage.spawn_queue.push_back(ENEMY_CHASER);
     for (int i = 0; i < info.splitters; i++) stage.spawn_queue.push_back(ENEMY_SPLITTER);
     for (int i = 0; i < info.wizards; i++)   stage.spawn_queue.push_back(ENEMY_WIZARD);
@@ -1475,7 +1553,7 @@ void StartStage(entt::registry& registry, StageState& stage, const ArenaMap& map
 }
 
 void UpdateStage(entt::registry& registry, StageState& stage, const ArenaMap& map, const Camera2D& camera, float delta_time) {
-    if (stage.won) return;
+    if (stage.won || stage.upgrade_pending) return;
 
     if (stage.break_timer > 0.0f) {
         stage.break_timer -= delta_time;
@@ -1515,7 +1593,7 @@ void UpdateStage(entt::registry& registry, StageState& stage, const ArenaMap& ma
         if (stage.number == BOSS_STAGE) {
             stage.won = true;
         } else {
-            stage.break_timer = STAGE_BREAK_TIME;
+            stage.upgrade_pending = true;
         }
     }
 }
@@ -1606,6 +1684,39 @@ void WizardShoot(entt::registry& registry, float delta_time) {
         SpawnEnemyBullet(registry, start, direction);
 
         wizard.shoot_timer = WIZARD_SHOOT_COOLDOWN;
+    }
+}
+
+void BossShoot(entt::registry& registry, float delta_time) {
+    auto bosses = registry.view<BigWizardComponent>();
+
+    for (auto b : bosses) {
+        BigWizardComponent& boss = registry.get<BigWizardComponent>(b);
+        boss.shoot_timer -= delta_time;
+        if (boss.shoot_timer > 0.0f) continue;
+
+        Vector2 pos = registry.get<TransformComponent>(b).position;   // copied, we create entities below
+
+        for (int i = 0; i < BOSS_BULLET_COUNT; i++) {
+            float angle = boss.spin_offset + (2.0f * PI * i) / BOSS_BULLET_COUNT;
+            Vector2 direction = { cosf(angle), sinf(angle) };
+            Vector2 start = Vector2Add(pos, Vector2Scale(direction, BOSS_RADIUS + WIZARD_BULLET_RADIUS));
+
+            entt::entity bullet = SpawnEnemyBullet(registry, start, direction);
+            registry.emplace<CurveComponent>(bullet, BOSS_BULLET_TURN_SPEED);
+        }
+
+        boss.spin_offset += BOSS_SPIN_STEP;
+        boss.shoot_timer = BOSS_SHOOT_COOLDOWN;
+    }
+}
+
+void CurveBullets(entt::registry& registry, float delta_time) {
+    auto view = registry.view<CurveComponent, VelocityComponent>();
+    for (auto e : view) {
+        float turn = registry.get<CurveComponent>(e).turn_speed * delta_time;
+        VelocityComponent& v = registry.get<VelocityComponent>(e);
+        v.velocity = Vector2Rotate(v.velocity, turn);
     }
 }
 
@@ -1792,7 +1903,6 @@ void SyncHudFromGame(entt::registry& registry, const StageState& stage, PlayerHu
     }
 }
 
-//bool to know if the player is alive
 bool IsPlayerAlive(entt::registry& registry) {
     auto view = registry.view<PlayerComponent>();
     for (auto e : view) {
@@ -1844,6 +1954,75 @@ GameState DrawPauseMenu(entt::registry& registry, const SpriteAssetBank& sprites
         next = STATE_PLAYING;
     }
     return next;
+}
+
+enum UpgradeId { UPGRADE_BULLETS, UPGRADE_DAMAGE, UPGRADE_POTION, UPGRADE_ATTACK_SPEED, UPGRADE_RICOCHET };
+
+struct UpgradeOption {
+    UpgradeId id;
+    const char* name;
+    const char* desc;
+};
+
+void BuildUpgradeOptions(PlayerClass player_class, int stage_number, UpgradeOption options[3]) {
+    if (player_class == ARCHER && stage_number == RICOCHET_STAGE) {
+        options[0] = UpgradeOption{ UPGRADE_RICOCHET, "Ricochet Arrows", "Arrows bounce to\nthe next enemy" };
+    } else if (player_class == ARCHER) {
+        options[0] = UpgradeOption{ UPGRADE_BULLETS, "+1 Arrow", "Fire one more arrow\nper shot" };
+    } else {
+        options[0] = UpgradeOption{ UPGRADE_DAMAGE, "+1 Damage", "Your swing hits\nharder" };
+    }
+    options[1] = UpgradeOption{ UPGRADE_POTION, "HP Potion", "Restore all your HP" };
+    options[2] = UpgradeOption{ UPGRADE_ATTACK_SPEED, "Attack Speed +1", "Attack faster" };
+}
+
+void ApplyUpgrade(entt::registry& registry, UpgradeId id) {
+    auto players = registry.view<PlayerComponent, HealthComponent>();
+    for (auto e : players) {
+        PlayerComponent& p = registry.get<PlayerComponent>(e);
+        HealthComponent& health = registry.get<HealthComponent>(e);
+        if (p.is_dead) continue;
+
+        switch (id) {
+            case UPGRADE_BULLETS:      p.projectile_count += 1; break;
+            case UPGRADE_DAMAGE:       p.damage += 1; break;
+            case UPGRADE_POTION:       health.hp = health.max_hp; break;
+            case UPGRADE_ATTACK_SPEED: p.attack_cooldown = std::max(MIN_ATTACK_COOLDOWN, p.attack_cooldown * ATTACK_SPEED_STEP); break;
+            case UPGRADE_RICOCHET:     p.has_ricochet = true;
+        }
+    }
+}
+
+int DrawUpgradeScreen(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const ArenaMap& arena, const Camera2D& camera, const UpgradeOption options[3]) {
+    DrawGameScene(registry, sprites, stage, hud, arena, camera);
+    DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Color{ 0, 0, 0, 170 });
+    DrawCenteredTitle(TextFormat("STAGE %d CLEARED", stage.number), 90, 56);
+
+    const char* sub = "Choose one upgrade";
+    DrawText(sub, (WINDOW_WIDTH - MeasureText(sub, 26)) / 2, 165, 26, WHITE);
+
+    const int card_w = 320;
+    const int card_h = 260;
+    const int gap = 40;
+    int start_x = (WINDOW_WIDTH - (3 * card_w + 2 * gap)) / 2;
+    int y = 230;
+    int pick = -1;
+
+    for (int i = 0; i < 3; i++) {
+        int x = start_x + i * (card_w + gap);
+        DrawPixelPanel(Rectangle{ (float)x, (float)y, (float)card_w, (float)card_h });
+        DrawText(TextFormat("[%d]", i + 1), x + 20, y + 18, 22, DARKGRAY);
+        DrawText(options[i].name, x + 20, y + 50, 30, BLACK);
+        DrawText(options[i].desc, x + 20, y + 100, 22, DARKGRAY);
+        if (MenuButton(Rectangle{ (float)x + 30, (float)y + 180, (float)card_w - 60, 56.0f }, "PICK", 28)) {
+            pick = i;
+        }
+    }
+
+    if (IsKeyPressed(KEY_ONE)) pick = 0;
+    if (IsKeyPressed(KEY_TWO)) pick = 1;
+    if (IsKeyPressed(KEY_THREE)) pick = 2;
+    return pick;
 }
 
 bool DrawNameEntryScreen(entt::registry& registry, const SpriteAssetBank& sprites, const StageState& stage, const PlayerHud& hud, const ArenaMap& arena, const Camera2D& camera, std::string& run_name) {
@@ -1936,6 +2115,8 @@ int main() {
     float run_end_timer = 0.0f;
     std::string run_name;
     bool quit = false;
+
+    UpgradeOption upgrade_options[3];
 
     PlayerHud hud;
     hud.Init("Game Assets");
@@ -2063,7 +2244,25 @@ int main() {
             continue;
         }
 
+        if (state == STATE_UPGRADE) {
+            BeginDrawing();
+            int pick = DrawUpgradeScreen(registry, sprites, stage, hud, arena, camera, upgrade_options);
+            EndDrawing();
+
+            if (pick != -1) {
+                ApplyUpgrade(registry, upgrade_options[pick].id);
+                stage.upgrade_pending = false;
+                stage.break_timer = STAGE_BREAK_TIME;
+                state = STATE_PLAYING;
+            }
+            continue;
+        }
+
         UpdateStage(registry, stage, arena, camera, delta_time);
+            if (stage.upgrade_pending) {
+                BuildUpgradeOptions(chosen_class, stage.number, upgrade_options);
+                state = STATE_UPGRADE;
+            }
         PlayerMovement(registry, delta_time, settings);
         PlayerAim(registry, camera);
         PlayerShoot(registry, delta_time, settings);
@@ -2071,6 +2270,8 @@ int main() {
         ChaserMovement(registry);
         WizardMovement(registry);
         WizardShoot(registry, delta_time);
+        BossShoot(registry, delta_time);
+        CurveBullets(registry, delta_time);
         CircleMovement(registry, delta_time);
         ResolveArenaCollisions(registry, arena);
         UpdateArenaCameraFromPlayer(camera, arena, registry);
