@@ -89,13 +89,13 @@ const float MELEE_RADIUS = 45.0f;
 const float MAP_SCALE = 4.0f;
 const Color ARENA_VOID_COLOR = { 29, 28, 43, 255 };
 
-// Map wall boundaries (in pixels)
+// Map walls
 const float MAP_WALL_LEFT_PX = 48.0f;
 const float MAP_WALL_RIGHT_PX = 48.0f;
 const float MAP_WALL_TOP_PX = 80.0f;
 const float MAP_WALL_BOTTOM_PX = 48.0f;
 
-// Camera and spawn boundaries
+// Player Camera and Spawns
 const float MAP_CAMERA_MARGIN_PX = 32.0f;
 const float SPAWN_CAMERA_MARGIN = 32.0f;
 

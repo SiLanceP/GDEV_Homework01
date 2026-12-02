@@ -1,0 +1,16 @@
+use all these #include
+#include <raylib.h>
+#include <raymath.h>
+#include <vector>
+#include <utility>
+#include <string>
+#include <fstream>
+#include <sstream>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include "entt.hpp"
+#include "player_hud.hpp"
+#include "sprite_assets.hpp"
+
+g++ main.cpp -o out.exe -std=c++17 -I raylib/ -L raylib/ -lraylib -lopengl32 -lgdi32 -lwinmm
