@@ -1,4 +1,4 @@
-volume 0.80
+volume 0.10
 key0 87
 key1 83
 key2 65

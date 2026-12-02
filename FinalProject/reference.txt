@@ -1,6 +1,9 @@
-SpriteFusion - for making the map
+SpriteFusion - for map making
 https://free-game-assets.itch.io/free-2d-top-down-pixel-dungeon-asset-pack (map sprite sheets)
 https://clockworkraven.itch.io/raven-fantasy-icons (game icons)
 https://zerie.itch.io/tiny-rpg-character-asset-pack-02 (free pack) (characters + animations)
 https://zerie.itch.io/tiny-rpg-character-asset-pack (characters + animations)
 https://cyrex-studios.itch.io/universal-ui-soundpack (UI sounds)
+https://ci.itch.io/400-sounds-pack (Game SFX)
+https://leohpaz.itch.io/minifantasy-dungeon-sfx-pack (Game SFX)
+https://leohpaz.itch.io/rpg-essentials-sfx-free (Game SFX)

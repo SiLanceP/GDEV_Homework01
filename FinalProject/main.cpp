@@ -163,7 +163,75 @@ const int LEADERBOARD_MAX = 10;
 const int NAME_MAX_LEN = 12;
 const float RUN_END_DELAY = 1.5f;
 
+//Sound effects for UI
 Sound ui_click = {};
+Sound ui_hover = {};
+
+//Game Sound Effects
+struct GameAudio {
+    Music main_menu_theme = {};
+    Music in_game_theme = {};
+
+    Sound player_attack = {};
+    Sound player_hit = {};
+    Sound Enemy_hit = {};
+    Sound game_over = {};
+
+    void LoadAll() {
+        ui_click = LoadSound("Game Assets/UI sounds/OGG/Minimalist13.ogg");
+        ui_hover = LoadSound("Game Assets/UI sounds/OGG/Minimalist3.ogg");
+        main_menu_theme = LoadMusicStream("Game Assets/Game SFX/Main_menu_theme.wav");
+        in_game_theme = LoadMusicStream("Game Assets/Game SFX/In_game_theme.wav");
+
+        if(IsMusicValid(main_menu_theme)) {
+            main_menu_theme.looping = true;
+            SetMusicVolume(main_menu_theme, 0.5f);
+        }
+        if(IsMusicValid(in_game_theme)) {
+            in_game_theme.looping = true;
+            SetMusicVolume(in_game_theme, 0.5f);
+        }
+
+        player_attack = LoadSound("Game Assets/Game SFX/player_attack.wav");
+        player_hit = LoadSound("Game Assets/Game SFX/player_hit.wav");
+        Enemy_hit = LoadSound("Game Assets/Game SFX/Enemy_hurt_and_death.wav");
+        game_over = LoadSound("Game Assets/Game SFX/Game_Over.wav");
+    }
+    void play(const Sound& s) const {
+        if(IsSoundValid(s)) {
+            PlaySound(s);
+        }
+    }
+    void UpdateTheme(bool want_menu, bool want_game) {
+        if(IsMusicValid(main_menu_theme)){
+            if (want_menu) {
+                if (!IsMusicStreamPlaying(main_menu_theme)) PlayMusicStream(main_menu_theme);
+                UpdateMusicStream(main_menu_theme);
+            } else if (IsMusicStreamPlaying(main_menu_theme)) {
+                StopMusicStream(main_menu_theme);
+            }
+        }
+        if (IsMusicValid(in_game_theme)){
+            if (want_game) {
+                if (!IsMusicStreamPlaying(in_game_theme)) PlayMusicStream(in_game_theme);
+                UpdateMusicStream(in_game_theme);
+            } else if (IsMusicStreamPlaying(in_game_theme)) {
+                StopMusicStream(in_game_theme);
+            }
+       }
+    }
+
+    void UnloadAll() {
+        if (IsSoundValid(ui_click)) UnloadSound(ui_click);
+        if (IsSoundValid(ui_hover)) UnloadSound(ui_hover);
+        if (IsSoundValid(player_attack)) UnloadSound(player_attack);
+        if (IsSoundValid(player_hit)) UnloadSound(player_hit);
+        if (IsSoundValid(Enemy_hit)) UnloadSound(Enemy_hit);
+        if (IsSoundValid(game_over)) UnloadSound(game_over);
+        if (IsMusicValid(main_menu_theme)) UnloadMusicStream(main_menu_theme);
+        if (IsMusicValid(in_game_theme)) UnloadMusicStream(in_game_theme);
+    }
+};
 
 struct GameSettings {
     float volume = 0.8f;
@@ -321,6 +389,8 @@ struct AnimationComponent {
     bool facing_left = false;
     float scale = 3.0f;
 };
+
+GameAudio audio;
 
 //RandomFloat helper
 float RandomFloat(float min, float max) {
@@ -646,9 +716,11 @@ bool HurtPlayer(entt::registry& registry, entt::entity player_entity, int damage
         health.hp = 0;
         player.is_dead = true;
         player.invincible_timer = 0.0f;
+        audio.play(audio.game_over);
     } else {
         player.invincible_timer = INVINCIBLE_TIME;
         player.just_hurt = true;
+        audio.play(audio.player_hit);
     }
     return true;
 }
@@ -659,6 +731,7 @@ void HurtEnemy(entt::registry& registry, entt::entity enemy_entity, int damage) 
 
     HealthComponent& health = registry.get<HealthComponent>(enemy_entity);
     health.hp -= damage;
+    audio.play(audio.Enemy_hit);
 
     if (health.hp <= 0) {
         health.hp = 0;
@@ -1056,6 +1129,7 @@ void PlayerShoot(entt::registry& registry, float delta_time, const GameSettings&
             }
             p.shoot_timer = p.attack_cooldown;
             p.just_attacked = true;
+            audio.play(audio.player_attack);
         }
     }
 }
@@ -1078,6 +1152,7 @@ void PlayerMelee(entt::registry& registry, float delta_time, const GameSettings&
 
         player.shoot_timer = player.attack_cooldown;
         player.just_attacked = true;
+        audio.play(audio.player_attack);
 
         Vector2 center = GetMeleeCenter(registry.get<TransformComponent>(p).position, player.facing);
 
@@ -1251,12 +1326,18 @@ void DrawPixelButton(Rectangle rect, const char* label, int fontSize, bool hover
 
 bool MenuButton(Rectangle rect, const char* label, int fontSize, bool enabled = true) {
     Vector2 mouse = GetMousePosition();
+    Vector2 prev_mouse = Vector2Subtract(mouse, GetMouseDelta());
     bool hovered = enabled && CheckCollisionPointRec(mouse, rect);
+    bool was_hovered = enabled && CheckCollisionPointRec(prev_mouse, rect);
     bool pressed = hovered && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     bool clicked = hovered && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
 
-    if (clicked && IsSoundValid(ui_click)) {
-        PlaySound(ui_click);
+    if(hovered && !was_hovered){
+        audio.play(ui_hover);
+    }
+
+    if (clicked) {
+        audio.play(ui_click);
     }
 
     DrawPixelButton(rect, label, fontSize, hovered, pressed);
@@ -2069,7 +2150,7 @@ void DrawGameScene(entt::registry& registry, const SpriteAssetBank& sprites, con
     DrawBullets(registry, sprites);
     DrawPowerups(registry);
     DrawSprites(registry, sprites);
-    DrawMeleeHitbox(registry); //for melee testing
+    //DrawMeleeHitbox(registry); //for melee testing
     DrawHealth(registry);
     EndMode2D();
 
@@ -2116,7 +2197,7 @@ struct UpgradeOption {
 
 void BuildUpgradeOptions(PlayerClass player_class, int stage_number, UpgradeOption options[3]) {
     if (player_class == ARCHER && stage_number == RICOCHET_STAGE) {
-        options[0] = UpgradeOption{ UPGRADE_RICOCHET, "Ricochet Arrows", "Arrows bounce to\nthe next enemy" };
+        options[0] = UpgradeOption{ UPGRADE_RICOCHET, "Ricochet Arrows", "Arrows bounce to\nthe walls" };
     } else if (player_class == ARCHER) {
         options[0] = UpgradeOption{ UPGRADE_BULLETS, "+1 Arrow", "Fire one more arrow\nper shot" };
     } else {
@@ -2230,7 +2311,7 @@ int main() {
     SpriteAssetBank sprites;
     sprites.LoadAll("Game Assets");
 
-    ui_click = LoadSound("Game Assets/UI sounds/OGG/Minimalist1.ogg");
+    audio.LoadAll();
 
     ArenaMap arena;
     LoadArenaMap(arena, "Game Assets/Arena_Map/map.png", WINDOW_WIDTH, WINDOW_HEIGHT);
@@ -2273,7 +2354,18 @@ int main() {
 
     while (!WindowShouldClose() && !quit) {
         float delta_time = GetFrameTime();
-
+        bool want_menu_theme = (state == STATE_MAIN_MENU || 
+                                state == STATE_CLASS_SELECT || 
+                                state == STATE_LEADERBOARD || 
+                                (state == STATE_OPTIONS && options_return_state == STATE_MAIN_MENU));
+        
+        bool want_game_theme = ((state == STATE_PLAYING && IsPlayerAlive(registry) && !stage.won) || 
+                                state == STATE_PAUSED || 
+                                state == STATE_UPGRADE || 
+                                state == STATE_NAME_ENTRY || 
+                                (state == STATE_OPTIONS && options_return_state == STATE_PAUSED));
+        
+        audio.UpdateTheme(want_menu_theme, want_game_theme);
         if (state == STATE_MAIN_MENU) {
             BeginDrawing();
             ClearBackground(Color{ 30, 30, 46, 255 });
@@ -2476,7 +2568,7 @@ int main() {
     UnloadArenaMap(arena);
     UnloadTexture(top1_icon);
     UnloadTexture(menu_bg);
-    UnloadSound(ui_click);
+    audio.UnloadAll();
     sprites.UnloadAll();
     hud.Unload();
     CloseAudioDevice();
