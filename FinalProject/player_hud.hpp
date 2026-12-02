@@ -137,13 +137,13 @@ struct PlayerHud {
         );
     }
 
-    void Draw(int screenWidth, int /*screenHeight*/) const {
+    void Draw(int screenWidth, int screenHeight) const {
         auto drawBarText = [&](const char* text, int x, int y, int fontSize, Color color) {
             DrawText(text, x + 1, y + 1, fontSize, BLACK);
             DrawText(text, x, y, fontSize, color);
         };
 
-        // 1. Top-Left: Hero Portrait + Health Bar + Armor Bar (no outer box)
+        // Health and Armor and Character portrait
         const int portX = 16;
         const int portY = 16;
         const int portSize = 64;
@@ -200,7 +200,7 @@ struct PlayerHud {
         int hpTextW = MeasureText(hpText, 14);
         drawBarText(hpText, barX + barW - hpTextW - 6, hpBarY + 3, 14, WHITE);
 
-        // Armor Bar (fully spelled "ARMOR", gray color)
+        // Armor Bar
         const int armBarY = 64;
         const int armBarH = 18;
         const float armRatio = (state.maxArmor > 0.0f) ? Clamp(state.armor / state.maxArmor, 0.0f, 1.0f) : 0.0f;
@@ -219,7 +219,7 @@ struct PlayerHud {
         int armTextW = MeasureText(armText, 12);
         drawBarText(armText, barX + barW - armTextW - 6, armBarY + 3, 12, WHITE);
 
-        // 2. Status Effects Row (no outer box, no empty placeholder slots)
+        // 2. Status Effects Row
         const int statusX = 16;
         const int statusY = 92;
         drawBarText("STATUS:", statusX, statusY + 6, 12, LIGHTGRAY);
@@ -259,7 +259,7 @@ struct PlayerHud {
             }
         }
 
-        // 3. Top-Center: Current Wave Tracker & Timer (no box)
+        //timer and wave counter
         const char* waveText = TextFormat("WAVE %d", state.currentWave);
         int waveW = MeasureText(waveText, 24);
         drawBarText(waveText, (screenWidth - waveW) / 2, 16, 24, WHITE);
@@ -271,7 +271,7 @@ struct PlayerHud {
         int timerW = MeasureText(timerText, 20);
         drawBarText(timerText, (screenWidth - timerW) / 2, 44, 20, LIGHTGRAY);
 
-        // 4. Top-Right: Score Tracker (no box)
+        //Score Tracker
         const char* scoreLabel = "SCORE";
         int scoreLabelW = MeasureText(scoreLabel, 14);
         drawBarText(scoreLabel, screenWidth - 16 - scoreLabelW, 16, 14, LIGHTGRAY);
