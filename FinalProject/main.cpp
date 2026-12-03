@@ -1219,15 +1219,15 @@ void PlayerMelee(entt::registry& registry, float delta_time, const GameSettings&
     }
 }
 
-//just to draw the melee hitbox for testing purposes
 void DrawMeleeHitbox(entt::registry& registry) {
     auto view = registry.view<PlayerComponent, TransformComponent, AnimationComponent>();
     for (auto e : view) {
         const PlayerComponent& p = registry.get<PlayerComponent>(e);
         const AnimationComponent& anim = registry.get<AnimationComponent>(e);
-        if (p.player_class != KNIGHT || anim.state != AnimState::ATTACK01) continue;
+        if (p.player_class != KNIGHT || anim.state != AnimState::ATTACK01 || p.melee_radius <= MELEE_RADIUS) continue;
         Vector2 center = GetMeleeCenter(registry.get<TransformComponent>(e).position, p.facing);
-        DrawCircleLinesV(center, p.melee_radius, RED);
+        float angle = atan2f(p.facing.y, p.facing.x) * RAD2DEG;
+        DrawRing(center, p.melee_radius - 10.0f, p.melee_radius, angle - 75.0f, angle + 75.0f, 20, Fade(WHITE, 0.7f));
     }
 }
 
@@ -2212,7 +2212,7 @@ void DrawGameScene(entt::registry& registry, const SpriteAssetBank& sprites, con
     DrawBullets(registry, sprites);
     DrawPowerups(registry);
     DrawSprites(registry, sprites);
-    //DrawMeleeHitbox(registry); //for melee testing
+    DrawMeleeHitbox(registry);
     DrawHealth(registry);
     EndMode2D();
 
